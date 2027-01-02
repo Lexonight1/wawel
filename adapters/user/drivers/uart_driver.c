@@ -11,21 +11,21 @@ enum {
 #define UART_INT_RECEIVED 0x01 /* interrupt while a received byte waits */
 #define UART_DATA_READY   0x01 /* line status: a received byte waits */
 
-static void uart_listen(volatile void *registers, bool on) {
-    volatile uint8_t *uart = registers;
-    uart[UART_INT_ENABLE] = on ? UART_INT_RECEIVED : 0;
+static void uart_listen(const struct serial_port *port, bool on) {
+    volatile uint8_t *registers = port->registers;
+    registers[UART_INT_ENABLE] = on ? UART_INT_RECEIVED : 0;
 }
 
-static bool uart_take(volatile void *registers, uint8_t *byte) {
-    volatile uint8_t *uart = registers;
-    if (!(uart[UART_LINE_STATUS] & UART_DATA_READY)) return false;
-    *byte = uart[UART_RECEIVE];
+static bool uart_take(const struct serial_port *port, uint8_t *byte) {
+    volatile uint8_t *registers = port->registers;
+    if (!(registers[UART_LINE_STATUS] & UART_DATA_READY)) return false;
+    *byte = registers[UART_RECEIVE];
     return true;
 }
 
 void uart_driver_task(void) {
     static const struct serial_receiver uart = {
-        uart_listen, uart_take, "[uart driver] ERROR: Handed a capability it cannot identify!\n",
+        uart_listen, uart_take, true, "[uart driver] ERROR: Handed a capability it cannot identify!\n",
     };
     serial_input_run(&uart);
 }

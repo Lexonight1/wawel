@@ -42,10 +42,11 @@ The template is for a machine that describes itself with a device tree and whose
 |---|---|---|
 | `clock.c` | a counter of a stated rate | `clock.h`, `arch_entropy_counter()` |
 | `tree_memory_map.c` | a device tree | `arch_memory_next()` |
-| `tree_entropy.c` | a seed in the tree | `arch_entropy_hardware()`, without which the kernel does not boot |
-| `tree_boot_volume.c` | the kernel's arguments in the tree | `arch_boot_identity_present()`, `arch_boot_disk_check()` |
+| `tree_chosen.c` | a tree with `/chosen` | `boot_arguments.h`: the kernel's arguments and a random seed, for the next two |
+| `seed_entropy.c` | a seed from the firmware (`machine_random_seed()`) | `arch_entropy_hardware()`, without which the kernel does not boot |
+| `named_boot_volume.c` | the kernel's arguments (`machine_boot_arguments()`) | `arch_boot_identity_present()`, `arch_boot_disk_check()` |
 | `tree_storage.c`, `virtio_blk.c` | virtio disks | `arch_storage_discover()` |
-| `tree_devices.c`, `machine_syscall.c` | virtio devices | `arch_device_next()`, `arch_devices_task_exit()`, `arch_dispatch_machine_syscall()` |
+| `tree_devices.c`, `tree_syscall.c` | virtio devices | `arch_device_next()`, `arch_devices_task_exit()`, `arch_dispatch_machine_syscall()` |
 | `boot_tasks.c` | | `arch_boot_tasks_start()` |
 | `compiler_support.mk` | `ARCH_BITS` | the functions a compiler calls of its own accord |
 

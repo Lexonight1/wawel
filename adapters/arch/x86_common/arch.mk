@@ -6,11 +6,14 @@ LD      = ld
 OBJCOPY = objcopy
 NASM    = nasm
 
+# Kernel sources outside adapters/arch: the devices a PC shares with other boards.
+ARCH_KERNEL_DIRS = adapters/pc
+
 # The machine's kernel objects, from its own folder and the family's. They are linked in two places, where they always were:
 # ARCH_TASK_OBJS after core's memory code, ARCH_MACHINE_OBJS after the syscall layer. The
 # split has no meaning beyond keeping the kernel binary byte for byte what it was.
 ARCH_TASK_OBJS    = mmu context
-ARCH_MACHINE_OBJS = cpu gdt exception i8259 timer clock serial_console start memory_map boot_volume boot_tasks devices \
+ARCH_MACHINE_OBJS = cpu gdt exception i8259 timer clock com1_console start memory_map boot_volume boot_tasks devices \
                     machine_syscall acpi smp ata_pio pci ahci ahci_dma fpu
 ARCH_ASM_OBJS     = trap_entry ap_trampoline
 # The built-in Ring-3 drivers this machine boots with, from adapters/user/drivers.

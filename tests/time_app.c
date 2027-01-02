@@ -17,7 +17,7 @@
 #define SHARED_MAGIC  0x54494D4554455354ULL /* what tells a worker's frame from the shell's boot frame */
 #define WORKERS       3
 #define ROUNDS        20
-#define WAIT_LIMIT    40000
+#define WAIT_MS       30000 /* for a worker */
 
 /* A worker's count, alone in a cache line. With the three side by side, workers that run
  * on different CPUs at once slow each other down by passing the line back and forth, and
@@ -86,7 +86,7 @@ static void pause(void) {
  * a turn stand (sched_reschedule()), it was ended at once: on four CPUs the workers
  * counted 2:1:1, one turn of every run of turns to the same worker gone (2026-12-27). */
 static bool lend(exo_task_t task) {
-    for (int tries = 0; tries < WAIT_LIMIT; tries++) {
+    for (uint64_t deadline = exo_deadline_ms(WAIT_MS); !exo_deadline_passed(deadline);) {
         if (sys_yield_to(task) == 0) return true;
         pause();
     }
@@ -160,8 +160,8 @@ void _start(void) {
     /* The workers exit on their own, on turns lent for it. */
     __atomic_store_n(&shared->stop, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < WORKERS; i++)
-        for (int tries = 0; sys_task_alive(worker[i]) == 1; tries++) {
-            if (tries == WAIT_LIMIT) fail("a worker did not exit");
+        for (uint64_t deadline = exo_deadline_ms(WAIT_MS); sys_task_alive(worker[i]) == 1;) {
+            if (exo_deadline_passed(deadline)) fail("a worker did not exit");
             if (sys_yield_to(worker[i]) != 0) pause();
         }
 
@@ -174,11 +174,9 @@ void _start(void) {
     line[at] = '\0';
     sys_print(line);
 
-    /* 3:2:1, within a quarter: a turn lent just after a tick is a whole tick long, and
-     * on several CPUs one now and then is cut short. */
-    if (counted[2] == 0) fail("the third worker never ran");
-    uint64_t first = counted[0] * 10ULL / counted[2], second = counted[1] * 10ULL / counted[2];
-    if (first < 22 || first > 38 || second < 15 || second > 25) fail("the shares are not 3:2:1");
+    /* Whether that is 3:2:1 is for the suite to say, which knows if this machine can show it. */
+    for (int i = 0; i < WORKERS; i++)
+        if (counted[i] == 0) fail("a worker that was lent turns never ran");
 
     /* A task nobody gives time to: the kernel is to say so when the machine goes quiet.
      * This program stays, asleep: a task's children end with it, and the suite ends this

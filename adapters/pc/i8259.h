@@ -1,5 +1,5 @@
-#ifndef _ARCH_X86_COMMON_I8259_H_
-#define _ARCH_X86_COMMON_I8259_H_
+#ifndef _ADAPTERS_PC_I8259_H_
+#define _ADAPTERS_PC_I8259_H_
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,4 +11,4 @@ void pic_send_eoi(uint8_t irq);
 /* Mask or unmask one line (0..15) at its controller. */
 void pic_set_masked(uint8_t irq, bool masked);
 
-#endif /* !_ARCH_X86_COMMON_I8259_H_ */
+#endif /* !_ADAPTERS_PC_I8259_H_ */

@@ -77,7 +77,7 @@ print-user-toolchain:
 $(BUILD):
 	mkdir -p $(BUILD)
 
-.PHONY: force_cflags test-pci-cap test-ahci-probe test-ahci-dma test-block test-block-cq test-block-async test-boot-image test-fs-bench test-boot-qemu test-cap-id test-cap-account test-dma-pin test-mmu test-pmm test-memory-map test-entropy test-virtio-blk test-virtio-task-queue test-riscv-mmu test-riscv-syscall-frame test-arm-mmu test-arm-syscall-frame test-riscv-memory-map test-fdt test-spawn test-compiler-support test-tsc test-acpi test-syscall-frame test-arch-template test-fs-ring test-console-ring test-console-log test-console-text test-console-switch test-ring-races test-fs-router-pool test-fs-server-async test-fs-server-blocks test-fs-power-loss test-pbkdf2 test-sign-in test-driver-supervise test-ns test-ipc-sender test-notification test-sync-ipc test-sched-io test-sched-slices test-sched-fpu test-x86-fpu test-x86-context test-x86-32 test-x86-trap-entry test-sched-family test-syscall-io test-syscall-enter test-trap-policy test-exofs-shards test-sharded-img fuzz-spawn fuzz-exofs-mount fuzz-syscall dev-image run-dev
+.PHONY: force_cflags test-pci-cap test-ahci-probe test-ahci-dma test-block test-block-cq test-block-async test-boot-image test-fs-bench test-boot-qemu test-cap-id test-cap-account test-dma-pin test-mmu test-pmm test-memory-map test-entropy test-virtio-blk test-virtio-task-queue test-riscv-mmu test-riscv-syscall-frame test-arm-mmu test-arm-syscall-frame test-mips-mmu test-mips-syscall-frame test-mips-count test-mips-firmware test-mips-storage test-mips-devices test-riscv-memory-map test-fdt test-spawn test-compiler-support test-tsc test-acpi test-syscall-frame test-arch-template test-fs-ring test-console-ring test-console-log test-console-text test-console-switch test-ring-races test-fs-router-pool test-fs-server-async test-fs-server-blocks test-fs-power-loss test-pbkdf2 test-sign-in test-driver-supervise test-ns test-ipc-sender test-notification test-sync-ipc test-sched-io test-sched-slices test-sched-fpu test-x86-fpu test-x86-context test-x86-32 test-x86-trap-entry test-sched-family test-syscall-io test-syscall-enter test-trap-policy test-exofs-shards test-sharded-img fuzz-spawn fuzz-exofs-mount fuzz-syscall dev-image run-dev
 force_cflags:
 
 # Host tests: Linux programs built from the kernel's own sources.
@@ -211,6 +211,33 @@ test-arm-syscall-frame: | $(BUILD)
 	$(if $(HOST_32),$(error test-arm-syscall-frame builds both sizes by itself: run it without BITS=32))
 	$(call host_test,arm_syscall_frame_test,-Iadapters/arch/arm_64/include tests/arm_syscall_frame_test.c)
 	$(call host_test,arm_32_syscall_frame_test,-m32 -Iadapters/arch/arm_32/include tests/arm_syscall_frame_test.c)
+
+# The MIPS page tables, one source for both sizes of CPU, with RAM, the register and the
+# flushes replaced; and what the entry code makes of an entry.
+MIPS_TEST = -Iadapters/arch/mips_64/include -Iadapters/arch/mips_common/include
+test-mips-mmu: | $(BUILD)
+	$(call host_test,mips_mmu_test,$(MIPS_TEST) -include tests/mips_mmu_host_stubs.h tests/mips_mmu_test.c)
+
+# Which saved register a syscall's number, arguments and results are in.
+test-mips-syscall-frame: | $(BUILD)
+	$(call host_test,mips_syscall_frame_test,$(MIPS_TEST) tests/mips_syscall_frame_test.c)
+
+# The 64-bit count made of a counter of 32 bits, on several CPUs.
+test-mips-count: | $(BUILD)
+	$(call host_test,mips_count_test,-pthread tests/mips_count_test.c)
+
+# What the board's firmware hands over: its tables of strings, good and bad.
+test-mips-firmware: | $(BUILD)
+	$(call host_test,mips_firmware_test,$(MIPS_TEST) $(KERNEL_AT) tests/mips_firmware_test.c adapters/arch/arch_common/named_boot_volume.c adapters/arch/arch_common/seed_entropy.c,none short long text good)
+
+# Which disk controllers on the board's PCI bus end the boot, and which one is used.
+test-mips-storage: | $(BUILD)
+	$(call host_test,mips_storage_test,$(MIPS_TEST) tests/mips_storage_test.c)
+
+# The board's interrupt controllers and the receiver of its serial port, with a driver that
+# runs a step at a time while bytes arrive.
+test-mips-devices: | $(BUILD)
+	$(call host_test,mips_devices_test,-Iadapters/arch/mips_common/include tests/mips_devices_test.c)
 
 # The RISC-V machine's memory map as the frame allocator is given it, from a device tree.
 test-riscv-memory-map: | $(BUILD)

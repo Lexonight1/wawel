@@ -1,6 +1,6 @@
 #include "machine_syscall.h"
 #include "inbound/syscall.h"
-#include "pc_devices.h"
+#include "pc/pc_devices.h"
 #include "port_io.h"
 #ifdef EXO_AHCI_PROBE_TEST
 #include "pci.h"

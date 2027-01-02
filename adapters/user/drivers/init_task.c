@@ -299,7 +299,8 @@ static cap_id_t other_inspect(cap_id_t first) {
 /* Is this kind of device a serial port? The console is typed on one only where the
  * machine has no keyboard. */
 static bool serial_port(uint32_t kind) {
-    return kind == EXO_DEVICE_SERIAL_16550 || kind == EXO_DEVICE_SERIAL_PL011;
+    return kind == EXO_DEVICE_SERIAL_16550 || kind == EXO_DEVICE_SERIAL_PL011 ||
+           kind == EXO_DEVICE_SERIAL_COM1;
 }
 
 void init_task(void) {

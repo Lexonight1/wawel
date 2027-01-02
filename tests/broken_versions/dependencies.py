@@ -33,7 +33,7 @@ BROKEN = [
     ('core/mm/pmm.c', 'core includes a built-in driver\'s header',
      '#include "pmm.h"\n', '#include "pmm.h"\n#include "keymap.h"\n'),
     ('ports/outbound/clock.h', 'a port includes a machine header, and core reaches it through the port',
-     '#include <stdint.h>\n', '#include <stdint.h>\n#include "i8259.h"\n'),
+     '#include <stdint.h>\n', '#include <stdint.h>\n#include "pc/i8259.h"\n'),
     ('ports/outbound/clock.h', "a port includes another port's half",
      '#include <stdint.h>\n', '#include <stdint.h>\n#include "user_access_arch.h"\n'),
     ('ports/inbound/syscall_io.c', 'the syscall layer includes a machine header',
@@ -45,5 +45,5 @@ BROKEN = [
     ('kernel/main.c', 'the boot wiring includes a machine header',
      '#include "arch_init.h"\n', '#include "arch_init.h"\n#include "boot_info.h"\n'),
     ('kernel/main.c', 'the boot wiring names a device',
-     '#include "arch_init.h"\n', '#include "arch_init.h"\n#include "pc_devices.h"\n'),
+     '#include "arch_init.h"\n', '#include "arch_init.h"\n#include "pc/pc_devices.h"\n'),
 ]

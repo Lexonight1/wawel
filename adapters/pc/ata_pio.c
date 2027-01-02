@@ -1,6 +1,7 @@
-#include "ata_pio.h"
+#include "pc/ata_pio.h"
 #include "console.h"
 #include "exo_config.h"
+#include "memory_map.h"
 #include "mm/pmm.h"
 #include "smp.h"
 #include "clock.h"
@@ -197,8 +198,8 @@ static bool ata_write_sectors(uint32_t lba, uint8_t count, const uint16_t *words
 
 static bool ata_locked_transfer(bool write, uint32_t lba, uint8_t count, uint64_t buf) {
     exo_spin_lock(&ata_lock);
-    bool ok = write ? ata_write_sectors(lba, count, (const uint16_t *)(uintptr_t)buf)
-                    : ata_read_sectors(lba, count, (uint16_t *)(uintptr_t)buf);
+    bool ok = write ? ata_write_sectors(lba, count, arch_phys_ptr(buf))
+                    : ata_read_sectors(lba, count, arch_phys_ptr(buf));
     exo_spin_unlock(&ata_lock);
     return ok;
 }

@@ -1,5 +1,5 @@
 #include "idt.h"
-#include "i8259.h"
+#include "pc/i8259.h"
 #include "console.h"
 #include "inbound/syscall.h"
 #include "inbound/trap_policy.h"

@@ -66,6 +66,21 @@ static uint32_t fpu_read(uint64_t *words) {
                       "vmrs %0, fpscr\n .fpu none" : "=&r"(control), "+r"(words) : : "memory");
     return control;
 }
+#elif defined(__mips__)
+enum { FPU_WORDS = 32 };
+#define FPU_CONTROL(rounding) ((uint32_t)(rounding)) /* FCSR */
+#define FCSR_FIXED (3U << 18) /* how NaNs are written: always set from release 6 on */
+#define MIPS_WITH_FPU ".set push\n .set hardfloat\n .set fp=64\n"
+static void fpu_write(const uint64_t *words, uint32_t control) {
+    __asm__ volatile (MIPS_WITH_FPU EVERY_FPU_REGISTER "ldc1 $f\\n, 8*\\n(%0)\n .endr\n"
+                      "ctc1 %1, $31\n .set pop" : : "r"(words), "r"(control) : "memory");
+}
+static uint32_t fpu_read(uint64_t *words) {
+    uint32_t control;
+    __asm__ volatile (MIPS_WITH_FPU EVERY_FPU_REGISTER "sdc1 $f\\n, 8*\\n(%1)\n .endr\n"
+                      "cfc1 %0, $31\n .set pop" : "=&r"(control) : "r"(words) : "memory");
+    return control & ~FCSR_FIXED;
+}
 #else
 #error "no floating-point registers are known for this CPU"
 #endif

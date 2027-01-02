@@ -6,11 +6,9 @@
 #include "fdt.h"
 
 /* A machine that describes itself with a device tree. What its boot takes from the tree
- * is the same whatever CPU it has: its memory, the seed its firmware left it, and the
- * name of the volume to boot from. That code is here, once, for every such machine
- * (tree_memory_map.c, tree_entropy.c, tree_boot_volume.c, which implement the ports'
- * arch_memory_next(), arch_entropy_hardware(), arch_boot_identity_present() and
- * arch_boot_disk_check()). So are its disks, which on these machines are virtio devices
+ * is the same whatever CPU it has: its memory (tree_memory_map.c: arch_memory_next()), and
+ * the seed and the arguments whoever started it left there (tree_chosen.c, which answers
+ * boot_arguments.h). That code is here, once, for every such machine. So are its disks, which on these machines are virtio devices
  * the tree lists (tree_storage.c: arch_storage_discover()), and its devices for tasks
  * (tree_devices.c: arch_device_next()). The architecture says where the tree is, which
  * serial port it has, and what its interrupt controller makes of a line. */
@@ -56,9 +54,5 @@ bool machine_disk_interrupt(uint32_t line);
 /* One past the highest address of RAM the device tree describes; 0 if it describes none
  * that arch_memory_next() can read. */
 uint64_t machine_ram_end(void);
-
-/* The identity of the volume to boot from: boot_vol=<32 hex digits> among the kernel's
- * arguments (/chosen/bootargs). False if absent, malformed, or all zero. */
-bool machine_boot_volume_id(uint8_t id[16]);
 
 #endif /* !_ARCH_COMMON_MACHINE_TREE_H_ */

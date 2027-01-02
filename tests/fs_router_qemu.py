@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from qemu_board import ARCH, IMAGE, PC, QEMU, boot_options, cpu_options
+from qemu_board import ARCH, HAS_DISPLAY, HAS_KEYBOARD, IMAGE, ONE_HOST_THREAD, PC, QEMU, boot_options, cpu_options
 
 
 def main():
@@ -49,8 +49,9 @@ def main():
                         help="fpu.elf and its copies each keep their own floating-point registers")
     parser.add_argument("--segment-test", action="store_true",
                         help="segment.elf calls the kernel with GS and its flags set against it")
-    parser.add_argument("--arm-state-test", action="store_true",
-                        help="arm_state.elf calls the kernel with an ARM CPU's state set against it")
+    parser.add_argument("--state-test", metavar="PROGRAM",
+                        help="a program calls the kernel with its CPU's state set against it "
+                             "(arm_state.elf, mips_state.elf)")
     parser.add_argument("--large-test", action="store_true",
                         help="large.elf: a large image, a large stack and a large file, twice")
     parser.add_argument("--trace-test", action="store_true")
@@ -78,7 +79,7 @@ def main():
     parser.add_argument("--ide-scratch", action="store_true")
     parser.add_argument("--no-display", action="store_true",
                         help="the shell is handed no display: on a PC the build is one with "
-                             "-DEXO_NO_DISPLAY_TEST, on RISC-V the machine is started without one")
+                             "-DEXO_NO_DISPLAY_TEST, elsewhere the machine is started without one")
     args = parser.parse_args()
     pc_only = [option for option in (
         "kvm", "no_apic", "ahci", "ahci_irq", "ahci_no_ncq", "ahci_staging_test", "ahci_write_error",
@@ -86,8 +87,10 @@ def main():
         "legacy_readonly", "invalid_disk", "segment_test") if getattr(args, option)]
     if pc_only and not PC:
         parser.error("for the PC only: " + ", ".join("--" + option.replace("_", "-") for option in pc_only))
-    if args.arm_state_test and not ARCH.startswith("arm_"):
-        parser.error("--arm-state-test is for the ARM machines")
+    if not HAS_DISPLAY:
+        if args.console_switch_test or args.console_no_account_test:
+            parser.error("the consoles are shown on a display, and this machine has none")
+        args.no_display = True
     if args.ahci_irq and (not args.ahci or args.no_apic):
         parser.error("--ahci-irq requires --ahci and an APIC")
     if args.ahci_no_ncq and not args.ahci_irq:
@@ -149,7 +152,7 @@ def main():
         if args.icount is not None:
             command += ["-accel", "tcg,thread=single", "-icount", f"shift={args.icount}"]
 
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL if HAS_KEYBOARD else subprocess.PIPE,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         output = bytearray()
         try:
@@ -287,11 +290,26 @@ def main():
                 print(f"Filesystem router boot passed ({args.cpus} CPU(s))")
                 return
 
+            def type_on_serial(text):
+                """Send text as a terminal does, which sends a carriage return for Enter."""
+                assert process.stdin is not None  # a pipe was asked for
+                process.stdin.write(text.replace("\n", "\r").encode())
+                process.stdin.flush()
+
+            def press(key):
+                """Press one key by the emulator's name for it: on a serial port only Enter."""
+                if HAS_KEYBOARD:
+                    qmp("human-monitor-command", {"command-line": f"sendkey {key} 30"})
+                else:
+                    type_on_serial({"ret": "\n"}[key])
+
             def run_shell(text, expected, routed=True, may_fault=False):
                 start = len(output)
                 keys = {" ": "spc", ".": "dot", "\n": "ret", "-": "minus",
                         "_": "shift-minus"}
-                for char in text + "\n":
+                if not HAS_KEYBOARD:
+                    type_on_serial(text + "\n")
+                for char in text + "\n" if HAS_KEYBOARD else "":
                     key = keys.get(char, char)
                     if args.icount is None:
                         qmp("human-monitor-command", {"command-line": f"sendkey {key} 30"})
@@ -363,8 +381,8 @@ def main():
                     console=lambda: bytes(output),
                     run_shell=lambda line, expected: run_shell(line, expected, routed=False),
                     wait_for=wait_for,
-                    press=lambda key: qmp("human-monitor-command", {"command-line": f"sendkey {key} 30"}),
-                    screen=lambda: guest_screen.rows(qmp, directory, PC))
+                    press=press,
+                    screen=(lambda: guest_screen.rows(qmp, directory, PC)) if HAS_DISPLAY else None)
                 print(f"Driver restart: {summary} ({args.cpus} CPU(s))")
                 return
 
@@ -506,8 +524,8 @@ def main():
                 for _ in range(args.cpus + 1):
                     run_shell("ls", b"ExoFS Files [via fs_server IPC]")
                 return
-            if args.arm_state_test:
-                start = run_program("arm_state.elf", b"[STATE TEST] PASS")
+            if args.state_test:
+                start = run_program(args.state_test, b"[STATE TEST] PASS")
                 print_tagged(start, b"[STATE TEST]")
                 # One line for each way the program has of making a call.
                 printed = b"[STATE TEST] printed with the CPU's state set against the kernel\n"
@@ -533,6 +551,14 @@ def main():
                                      rb"holds no time slice", bytes(output[start:]))
                 if not counts or not stranded:
                     raise RuntimeError("the time test's counts or the stranded task's report are missing")
+                # Within a quarter: a turn lent just after a tick is a whole tick long, and on
+                # several CPUs one now and then is cut short. Where the emulator runs all CPUs
+                # in turn on one thread, a CPU counts only while it has that thread, not for
+                # as long as its task's turn lasts, and the counts say nothing of the turns.
+                first, second, third = (int(group) for group in counts.groups())
+                judged = args.cpus == 1 or not ONE_HOST_THREAD
+                if judged and not (2.2 <= first / third < 3.9 and 1.5 <= second / third < 2.6):
+                    raise RuntimeError(f"the shares are not 3:2:1: {first}:{second}:{third}")
                 task = int(stranded.group(1), 16)
                 # The shell lists itself with the one slice it was given (at its prompt it is
                 # an ordinary user and is shown no other task; time.elf's workers read their
@@ -550,7 +576,8 @@ def main():
                 wait_for(b"[SCHED] Killed Task 0x%016X" % task, ended)
                 run_shell("run hello.elf", b"Spawned Task")
                 shares = ":".join(group.decode() for group in counts.groups())
-                print(f"Time slices: lent turns counted {shares} for 3:2:1 ({args.cpus} CPU(s))")
+                print(f"Time slices: lent turns counted {shares} for 3:2:1"
+                      f"{'' if judged else ', NOT JUDGED: one host thread runs all CPUs'} ({args.cpus} CPU(s))")
                 return
             if args.console_log_test:
                 import console_log_qemu
@@ -569,7 +596,7 @@ def main():
                     run_shell=lambda line, expected: run_shell(line, expected, routed=False),
                     run_program=lambda name, marker: run_program(name, marker, routed=False),
                     wait_for=wait_for,
-                    press=lambda key: qmp("human-monitor-command", {"command-line": f"sendkey {key} 30"}),
+                    press=press,
                     screen=lambda: guest_screen.rows(qmp, directory, PC),
                     picture=lambda: guest_screen.rows_and_inks(qmp, directory, PC))
                 print(f"Console switch: {summary} ({args.cpus} CPU(s))")
@@ -580,7 +607,7 @@ def main():
                 summary = console_switch_qemu.check_no_account(
                     console=lambda: bytes(output),
                     run_shell=lambda line, expected: run_shell(line, expected, routed=False),
-                    press=lambda key: qmp("human-monitor-command", {"command-line": f"sendkey {key} 30"}),
+                    press=press,
                     screen=lambda: guest_screen.rows(qmp, directory, PC))
                 print(f"Console switch: {summary} ({args.cpus} CPU(s))")
                 return
@@ -606,6 +633,8 @@ def main():
                 run_program("trace.elf", b"[TRACE APP] done", routed=False)
                 readout, busy_seconds = read_out()
                 task = trace_report.check_trail(readout)
+                if args.cpus > 1:
+                    trace_report.check_cpus(readout)
                 print(trace_report.report(readout))
                 print(f"Flight recorder: three possible histories; {sent} synchronous messages and "
                       f"{answered} replies that pair up; task {task}'s trail, event for event; a read-out "

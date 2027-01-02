@@ -172,6 +172,15 @@ def check_trail(readout):
     return task
 
 
+def check_cpus(readout):
+    """On a machine with several CPUs, beside a task that never yields, more than one of them
+    ran tasks: the others are asked to by the CPU that has something for them, and one that
+    is never asked, or does not listen, idles for good while everything still works."""
+    busy = {event.cpu for event in readout.events if event.task}
+    if len(busy) < 2:
+        raise ValueError(f"only CPU {sorted(busy)} ran tasks")
+
+
 def check_messages(readout):
     """Raise ValueError unless the read-out's synchronous messages pair up: a reply
     answers a message that was delivered and that its sender still waits on, and a sender

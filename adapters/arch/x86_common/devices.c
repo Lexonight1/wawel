@@ -1,5 +1,5 @@
 #include "devices.h"
-#include "pc_devices.h"
+#include "pc/pc_devices.h"
 
 /* A PC's devices for tasks are where they have always been: the PS/2 keyboard on
  * interrupt line 1 and the VGA adapter's text cells. A build with -DEXO_NO_DISPLAY_TEST

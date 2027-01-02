@@ -134,7 +134,7 @@ static bool restart_test_end(const char *name) {
 }
 
 static void driver_restart_test(void) {
-    static const char *const inputs[] = {"kbd_driver", "virtio_kbd", "uart_driver", "pl011_driver"};
+    static const char *const inputs[] = {"kbd_driver", "virtio_kbd", "uart_driver", "pl011_driver", "com1_driver"};
     const char *input = 0;
     for (unsigned i = 0; i < sizeof(inputs) / sizeof(inputs[0]); i++)
         if (!input && restart_test_task(inputs[i])) input = inputs[i];

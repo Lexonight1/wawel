@@ -21,6 +21,8 @@ enum exo_device_kind {
     EXO_DEVICE_SERIAL_PL011, /* a PL011 UART's registers and line: the receiver is a task's */
     EXO_DEVICE_VIRTIO_INPUT, /* a virtio input device (a keyboard, a mouse, a tablet) */
     EXO_DEVICE_VIRTIO_GPU,   /* a virtio GPU */
+    EXO_DEVICE_SERIAL_COM1,  /* a PC's first serial port: an interrupt line; what is read of
+                              * the receiver goes with the line, as its ports are beside others */
 };
 
 /* Copied to user programs as it is. */

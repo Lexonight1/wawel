@@ -1,5 +1,5 @@
-#ifndef _ARCH_X86_COMMON_ATA_PIO_H_
-#define _ARCH_X86_COMMON_ATA_PIO_H_
+#ifndef _ADAPTERS_PC_ATA_PIO_H_
+#define _ADAPTERS_PC_ATA_PIO_H_
 
 #include "block.h"
 

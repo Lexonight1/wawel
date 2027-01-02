@@ -1,7 +1,7 @@
 #include "arch_init.h"
 #include "console.h"
 #include "inbound/first_task.h"
-#include "pc_devices.h"
+#include "pc/pc_devices.h"
 #include "user/drivers/init_task.h"
 #ifdef EXO_AHCI_PROBE_TEST
 #include "sched/sched.h"

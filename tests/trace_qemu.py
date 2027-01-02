@@ -4,7 +4,8 @@ records what it does, the shell's `trace` command prints the record, and it must
 history that can have happened. Read out after a client and a server have exchanged
 synchronous messages, its sends and replies must pair up; read out beside a task that
 never yields, it must hold, event for event, what a program that leaves a known trail
-did (tests/trace_app.c), with the ticks and interrupts of that time. Then it says who ran
+did (tests/trace_app.c), with the ticks and interrupts of that time, and with more than one CPU at work where there
+is more than one. Then it says who ran
 on which CPU and for how long, which is what the recorder is for.
 
 Build first, and build normally again afterwards:

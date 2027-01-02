@@ -1,4 +1,4 @@
-#include "i8259.h"
+#include "pc/i8259.h"
 #include "port_io.h"
 
 #define PIC1_CMD  0x20

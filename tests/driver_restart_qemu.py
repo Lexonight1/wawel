@@ -59,7 +59,8 @@ def check(mode, console, run_shell, wait_for, press, screen):
     `console()` is every byte the serial port has carried, `run_shell(line, expected)`
     types a line and waits for the prompt, `wait_for(text, start, timeout)` waits for
     console text and fails without it, `press(key)` presses one key by the emulator's
-    name for it, and `screen()` is the display's rows. Returns a summary."""
+    name for it, and `screen()` is the display's rows (None on a machine without a
+    display). Returns a summary."""
     carried = console()
     if b"[DRIVER RESTART TEST] FAIL" in carried:
         line = carried[carried.index(b"[DRIVER RESTART TEST] FAIL"):].split(b"\n")[0]
@@ -121,7 +122,7 @@ def check(mode, console, run_shell, wait_for, press, screen):
     # The machine works: what is typed arrives, and what is printed is shown.
     run_shell("help", b"Commands: help")
     deadline = time.monotonic() + 15
-    while True:
+    while screen:
         rows = screen()
         if any("Commands: help" in row for row in rows):
             break
@@ -134,7 +135,7 @@ def check(mode, console, run_shell, wait_for, press, screen):
         raise RuntimeError("the first task started or left a driver that the shell had not ended")
     return (f"{', '.join(came_back)} ended and came back; the shell answered Enter pressed after that "
             f"({'the first time' if attempt == 1 else f'pressed {attempt} times'}), a command typed on "
-            "the keyboard ran and the display showed what it printed")
+            f"the keyboard ran{' and the display showed what it printed' if screen else ''}")
 
 
 def main():

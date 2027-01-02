@@ -6,8 +6,8 @@
 # Kernel sources outside adapters/arch: the virtio drivers.
 ARCH_KERNEL_DIRS = adapters/virtio
 # What the boot takes from the tree, and what else such a machine has in the kernel.
-VIRT_BOOT_OBJS = tree_entropy tree_memory_map tree_boot_volume tree_storage tree_devices
-VIRT_OBJS      = boot_tasks machine_syscall fdt virtio_blk compiler_support virtio_task_queue virtio_task_queue_syscall
+VIRT_BOOT_OBJS = tree_chosen seed_entropy tree_memory_map named_boot_volume tree_storage tree_devices
+VIRT_OBJS      = boot_tasks tree_syscall fdt virtio_blk compiler_support virtio_task_queue virtio_task_queue_syscall
 VIRT_DRIVERS   = virtio_kbd_driver virtio_gpu_driver shell_loader console_task
 include adapters/arch/arch_common/compiler_support.mk
 

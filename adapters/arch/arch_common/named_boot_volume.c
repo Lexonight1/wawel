@@ -1,6 +1,6 @@
 #include "block.h"
+#include "boot_arguments.h"
 #include "exo_config.h"
-#include "machine_tree.h"
 
 /* How this machine recognises the disk to boot from (ports/outbound/block.h). There is
  * no boot loader of ours to carry an identity: whoever starts the kernel names the
@@ -16,19 +16,11 @@
 #define IDENTITY_ID_AT  8
 static const uint8_t identity_magic[IDENTITY_ID_AT] = {'E', 'X', 'O', 'V', 'O', 'L', 'I', 'D'};
 
-static int hex_digit(char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
 bool machine_boot_volume_id(uint8_t id[16]) {
     static const char key[] = "boot_vol=";
     enum { KEY = sizeof(key) - 1, DIGITS = 32 };
-    const struct fdt *fdt = machine_fdt();
     uint32_t len = 0;
-    const char *args = fdt ? (const char *)fdt_property(fdt, fdt_node(fdt, "/chosen"), "bootargs", &len) : 0;
+    const char *args = machine_boot_arguments(&len);
     if (!args) return false;
 
     /* The first argument that begins with the key, at the start or after a space. */
@@ -54,7 +46,7 @@ bool machine_boot_volume_id(uint8_t id[16]) {
 }
 
 bool arch_boot_identity_present(const struct boot_info *info) {
-    (void)info; /* the arguments are reached through machine_fdt() */
+    (void)info; /* the arguments are reached through machine_boot_arguments() */
     uint8_t id[16];
     return machine_boot_volume_id(id);
 }

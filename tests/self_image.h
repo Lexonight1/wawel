@@ -8,7 +8,7 @@
 #include "exo_spawn.h"
 
 #define SELF_IMAGE_VADDR USER_FS_BUF_VADDR
-#define SELF_IMAGE_PAGES 6 /* the largest of them, privacy.elf for 32-bit ARM, is 16,944 bytes */
+#define SELF_IMAGE_PAGES 6 /* the largest of them, privacy.elf for 64-bit MIPS, is 17,704 bytes */
 
 /* Read the file `name` to SELF_IMAGE_VADDR, in frames minted here. `ns` is the name
  * service the shell names in a program's boot frame. False if the filesystem service is

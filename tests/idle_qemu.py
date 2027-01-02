@@ -10,7 +10,7 @@ import os
 import selectors
 import subprocess
 import time
-from qemu_board import IMAGE, PC, QEMU, boot_options, cpu_options
+from qemu_board import IMAGE, ONE_HOST_THREAD, PC, QEMU, boot_options, cpu_options
 
 SETTLE_SECONDS = 2.0
 
@@ -25,7 +25,7 @@ def vcpu_usage(pid):
         task = f"/proc/{pid}/task/{tid}"
         with open(f"{task}/comm", encoding="ascii") as comm:
             name = comm.read().strip()
-        if not name.startswith("CPU "):
+        if not name.startswith(("CPU ", "ALL CPUs")):  # the second: one thread for all of them
             continue
         with open(f"{task}/schedstat", encoding="ascii") as schedstat:
             run_ns, _, timeslices = schedstat.read().split()
@@ -78,8 +78,9 @@ def main():
         before, start = vcpu_usage(process.pid), time.monotonic()
         time.sleep(args.seconds)
         after, elapsed = vcpu_usage(process.pid), time.monotonic() - start
-        if len(after) != args.cpus or set(after) != set(before):
-            raise RuntimeError(f"expected {args.cpus} vCPU threads, found {sorted(after)}")
+        threads = 1 if ONE_HOST_THREAD else args.cpus
+        if len(after) != threads or set(after) != set(before):
+            raise RuntimeError(f"expected {threads} vCPU threads, found {sorted(after)}")
         percent = {name: 100 * (after[name][0] - before[name][0]) / elapsed for name in after}
         wakeups = {name: (after[name][1] - before[name][1]) / elapsed for name in after}
         for name in sorted(percent):

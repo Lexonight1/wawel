@@ -16,7 +16,7 @@
 #define GENERATIONS   4
 #define ROUNDS        60
 #define CHECKS        50      /* of a worker, before it gives up its turn */
-#define WAIT_LIMIT    40000
+#define WAIT_MS       30000   /* for a worker */
 
 /* All but the first are read and written by several tasks at once, with atomic operations:
  * one machine word each, since a 32-bit CPU has none on 8 bytes. */
@@ -83,7 +83,7 @@ static void pause(void) {
 
 /* The rest of this turn to `task`; tried again while it is still on another CPU. */
 static void lend(exo_task_t task) {
-    for (int tries = 0; tries < WAIT_LIMIT; tries++) {
+    for (uint64_t deadline = exo_deadline_ms(WAIT_MS); !exo_deadline_passed(deadline);) {
         if (sys_yield_to(task) == 0) return;
         pause();
     }
@@ -134,8 +134,8 @@ void _start(void) {
         /* They end with their patterns in the registers, on turns lent for it. */
         __atomic_store_n(&shared->stop, (uintptr_t)generation + 1, __ATOMIC_RELEASE);
         for (int i = 0; i < WORKERS; i++) {
-            for (int tries = 0; sys_task_alive(worker[i]) == 1; tries++) {
-                if (tries == WAIT_LIMIT) fail("a worker did not end");
+            for (uint64_t deadline = exo_deadline_ms(WAIT_MS); sys_task_alive(worker[i]) == 1;) {
+                if (exo_deadline_passed(deadline)) fail("a worker did not end");
                 if (sys_yield_to(worker[i]) != 0) pause();
             }
             if (__atomic_load_n(&shared->checks[i], __ATOMIC_ACQUIRE) < before[i] + CHECKS)

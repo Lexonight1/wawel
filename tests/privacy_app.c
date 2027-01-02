@@ -1,6 +1,6 @@
 #include "self_image.h"
 
-#define WAIT_LIMIT 40000
+#define WAIT_MS 30000 /* for another task's answer */
 
 static bool load_self(exo_task_t ns, uint32_t *size) {
     return self_image_load(ns, "privacy.elf", size);
@@ -28,7 +28,7 @@ static int spoof_read(exo_task_t dest) {
     if (sys_cap_unbind(frame) != 0 ||
         sys_cap_transfer(dest, frame, CAP_RIGHT_READ | CAP_RIGHT_WRITE | CAP_RIGHT_GRANT) != 0)
         return -1;
-    for (int i = 0; i < WAIT_LIMIT; i++) {
+    for (uint64_t deadline = exo_deadline_ms(WAIT_MS); !exo_deadline_passed(deadline);) {
         if (sys_cap_recv_id(frame) == frame) {
             if (sys_cap_bind(frame, USER_SCRATCH_VADDR, CAP_RIGHT_READ) != 0) return -1;
             int status = msg->status;
@@ -122,7 +122,7 @@ static bool spawn_child(exo_task_t ns, uint32_t size, uint64_t role) {
      * take one from. It runs on this task's turns, lent one at a time, which is all the
      * scheduling a parent needs to do for a child it waits for. While the child sleeps in
      * a call to a server there is nothing to lend, and the turn goes to the next task. */
-    for (int i = 0; i < WAIT_LIMIT; i++) {
+    for (uint64_t deadline = exo_deadline_ms(WAIT_MS); !exo_deadline_passed(deadline);) {
         if (sys_cap_recv_id(boot) == boot) {
             if (sys_cap_bind(boot, USER_SCRATCH_VADDR, CAP_RIGHT_READ) != 0) return false;
             bool ok = info[3] == 1;

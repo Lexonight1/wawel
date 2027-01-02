@@ -1,10 +1,10 @@
 #include "arch_init.h"
 #include "ahci.h"
-#include "ata_pio.h"
+#include "pc/ata_pio.h"
 #include "cpu.h"
 #include "gdt.h"
 #include "idt.h"
-#include "i8259.h"
+#include "pc/i8259.h"
 #include "timer.h"
 
 void arch_cpu_init(void) {
