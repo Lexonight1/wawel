@@ -8,7 +8,7 @@
 #include "exo_spawn.h"
 
 #define SELF_IMAGE_VADDR USER_FS_BUF_VADDR
-#define SELF_IMAGE_PAGES 4
+#define SELF_IMAGE_PAGES 6 /* the largest of them, privacy.elf for 32-bit ARM, is 16,944 bytes */
 
 /* Read the file `name` to SELF_IMAGE_VADDR, in frames minted here. `ns` is the name
  * service the shell names in a program's boot frame. False if the filesystem service is
@@ -27,9 +27,13 @@ static bool self_image_load(exo_task_t ns, const char *name, uint32_t *size) {
         uint32_t got = 0;
         if (exo_fs_rpc(fs, USER_SCRATCH_VADDR, FS_OP_READ, name,
                        offset, 0, NULL, (void *)(uintptr_t)(SELF_IMAGE_VADDR + offset),
-                       SELF_IMAGE_PAGES * ARCH_PAGE_SIZE - offset, &got, &total) != 0 ||
-            total > SELF_IMAGE_PAGES * ARCH_PAGE_SIZE || (got == 0 && offset < total))
+                       SELF_IMAGE_PAGES * ARCH_PAGE_SIZE - offset, &got, &total) != 0)
             return false;
+        if (total > SELF_IMAGE_PAGES * ARCH_PAGE_SIZE) {
+            sys_print("This program's image is larger than SELF_IMAGE_PAGES (tests/self_image.h).\n");
+            return false;
+        }
+        if (got == 0 && offset < total) return false;
         offset += got;
     } while (offset < total);
     *size = total;

@@ -6,14 +6,14 @@ Named for Wawel, the castle hill in Kraków.
 
 *The shell on the RISC-V machine, as its display driver draws it.*
 
-Wawel is a small operating system kernel, written from scratch in C and assembly with no library underneath it. It boots under QEMU to a shell on five machines: a PC with its CPU in 64-bit mode and in 32-bit mode, RISC-V in 64 bits and in 32, and 64-bit ARM, each on one to eight CPUs.
+Wawel is a small operating system kernel, written from scratch in C and assembly with no library underneath it. It boots under QEMU to a shell on six machines: a PC with its CPU in 64-bit mode and in 32-bit mode, RISC-V in 64 bits and in 32, and ARM in 64 and in 32, each on one to eight CPUs.
 
 **What works today**
 
 - **Everything is held through a capability.** Memory frames, interrupt lines, device registers, the disk, CPU time and the right to inspect tasks are each a capability that cannot be forged. The kernel starts one task and hands it the machine; drivers, the filesystem, the name service, the console and the shell are ordinary user-mode tasks.
 - **A filesystem that survives a power cut.** ExoFS is served by user-mode workers over shared-memory rings and commits every change atomically. The disk is interrupt-driven: AHCI with queued reads on the PCs, virtio on the others.
-- **One system, five machines.** The kernel's core, the syscall layer, the drivers for virtio devices and every program are the same source on all five, whether a register has 64 bits or 32; only what touches the CPU and its interrupt controller differs.
-- **Tested from both sides.** Host unit tests, each tried against deliberately broken copies of the code it tests, two fuzz targets, and QEMU suites on all five machines, all run by one script (`tests/regression.sh`).
+- **One system, six machines.** The kernel's core, the syscall layer, the drivers for virtio devices and every program are the same source on all six, whether a register has 64 bits or 32; only what touches the CPU and its interrupt controller differs.
+- **Tested from both sides.** Host unit tests, each tried against deliberately broken copies of the code it tests, two fuzz targets, and QEMU suites on all six machines, all run by one script (`tests/regression.sh`).
 
 **Try it**
 
@@ -21,7 +21,7 @@ Wawel is a small operating system kernel, written from scratch in C and assembly
 make run                 # the PC, in a QEMU window (needs KVM); the kernel's console is on this terminal
 make ARCH=x86_32 run     # the same PC with its CPU in 32-bit mode
 make ARCH=riscv_64 run    # RISC-V, on this terminal; ARCH=riscv_32 for the 32-bit one
-make ARCH=arm_64 run    # ARM, on this terminal
+make ARCH=arm_64 run    # ARM, on this terminal; ARCH=arm_32 for the 32-bit one
 ```
 
 Type `help` at the `exo>` prompt. On a machine with a display, F11 shows the sign-in console (the password of an image the build makes is `wawel`), F12 then shows the kernel's console log, and F10 goes back to the shell. What you need installed is under [Building & Running](#building--running).
@@ -48,7 +48,7 @@ The rest of this file is reference: how the source is laid out, the design's mai
 │   ├── inbound/                # INT 0x80 hypercall dispatchers (mem, cap/IPC, sync IPC, notify, io, async block)
 │   └── outbound/               # Hardware contracts (block.h, block_cq.h, smp.h, mmu.h, memory_map.h, console.h, exo_config.h)
 ├── adapters/                   # Concrete hardware & Ring-3 implementations
-│   ├── arch/x86_64/            # What is the 64-bit PC's own: GDT, IDT frame, MMU, trap entry (likewise x86_32/, riscv_64/, riscv_32/, arm_64/)
+│   ├── arch/x86_64/            # What is the 64-bit PC's own: GDT, IDT frame, MMU, trap entry (likewise x86_32/, riscv_64/, riscv_32/, arm_64/, arm_32/)
 │   ├── arch/x86_common/        # What the PC's CPUs share: protections, PIC, PIT, SMP, PCI, ATA PIO, AHCI (likewise riscv_common/, arm_common/)
 │   ├── arch/arch_common/       # What several families share: the device tree
 │   ├── virtio/                 # The virtio disk, and the queues of devices that tasks drive (RISC-V, ARM)
@@ -288,6 +288,10 @@ It needs `aarch64-linux-gnu-gcc` with its binutils and `qemu-system-aarch64`. Wh
 | Other CPUs | started and interrupted through the firmware (SBI) | started through the firmware (PSCI), interrupted through the GIC |
 
 **Eight virtio devices share a page of registers on this machine, and no task maps it.** A virtio device reads and writes whatever address a request names, so its registers and its queue are kept by the kernel on both machines: a driver holds a capability for its device's queue, names each buffer by where it lies in its own memory, and the kernel pins that frame and writes the address the device is told. The disk's registers, which lie in the same page as the keyboard's and the display's here, are reachable by neither driver.
+
+## And on 32-bit ARM
+
+`make ARCH=arm_32` builds the same system for an ARM CPU with registers of 32 bits, into `build/arm_32/`, and `make ARCH=arm_32 run` boots it. It is the machine above in every respect but the CPU, which must have the long-descriptor page tables (ARMv7 with LPAE: Cortex-A7, A15 and later): the page tables, the CPUs' start and the drivers are the 64-bit one's source, in `adapters/arch/arm_common/`, and `adapters/arch/arm_32/` holds what the width of a register changes, the entry of a trap and the syscall convention among it. The kernel runs in the upper 2 GiB and a program in the lower. A syscall's arguments and results are 64 bits wide as everywhere, and each takes two registers. It is built with `clang`, `ld.lld` and LLVM's `llvm-objcopy` and `llvm-nm`, and runs on `qemu-system-aarch64`, which has the 32-bit CPUs too. This CPU cannot forbid the kernel a task's memory, and the kernel says so at boot. It passes the test suites the 64-bit machine passes, with `ARCH=arm_32`, under QEMU and under emulation only.
 
 ---
 

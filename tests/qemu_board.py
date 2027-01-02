@@ -2,7 +2,7 @@
 
 Which machine is said the way the Makefile is told, by ARCH in the environment: a PC
 (x86_64, the default, or ARCH=x86_32 with its CPU in 32-bit mode), or the emulator's virt machine for
-RISC-V (ARCH=riscv_64, ARCH=riscv_32) or for 64-bit ARM (ARCH=arm_64). A suite takes from here the
+RISC-V (ARCH=riscv_64, ARCH=riscv_32) or ARM (ARCH=arm_64, ARCH=arm_32). A suite takes from here the
 emulator's name, the machine's build directory, how its disk image is put together and
 the options that boot it, and adds what only that suite needs. What a suite types
 reaches the guest as key presses (the emulator's "sendkey"): a PS/2 keyboard on the PC,
@@ -16,11 +16,14 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import mkdisk_image  # noqa: E402  (found through the line above)
 
 ARCH = os.environ.get("ARCH", "x86_64")
-if ARCH not in ("x86_64", "x86_32", "riscv_64", "riscv_32", "arm_64"):
-    sys.exit(f"ARCH={ARCH}: the suites know x86_64, x86_32, riscv_64, riscv_32 and arm_64")
+if ARCH not in ("x86_64", "x86_32", "riscv_64", "riscv_32", "arm_64", "arm_32"):
+    sys.exit(f"ARCH={ARCH}: the suites know x86_64, x86_32, riscv_64, riscv_32, arm_64 and arm_32")
 PC = ARCH in ("x86_64", "x86_32")
-# The emulator's own name for the CPU.
-QEMU = "qemu-system-" + {"arm_64": "aarch64", "riscv_64": "riscv64", "riscv_32": "riscv32", "x86_32": "i386"}.get(ARCH, ARCH)
+# The emulator's own name for the CPU. The one for 64-bit ARM has the 32-bit CPUs too.
+QEMU = "qemu-system-" + {"arm_64": "aarch64", "arm_32": "aarch64", "riscv_64": "riscv64",
+                         "riscv_32": "riscv32", "x86_32": "i386"}.get(ARCH, ARCH)
+# The CPU model of a virt machine, where the emulator must be told one.
+VIRT_CPU = {"arm_64": "max", "arm_32": "cortex-a15"}
 BUILD = "build" if ARCH == "x86_64" else f"build/{ARCH}"
 IMAGE = f"{BUILD}/os.img"
 
@@ -54,12 +57,12 @@ def cpu_options(kvm=False, apic=True):
     long mode, so nothing that kernel does can come to rest on one.
     `apic=False` gives a CPU without a local APIC, which the kernel runs on one CPU. The
     virt machines run under TCG only: this host cannot run such a guest under KVM. The
-    ARM one gets the CPU model with every feature the emulator knows, which is the one
-    that has PAN: with it the kernel reaches a task's memory only through its window."""
+    64-bit ARM one gets the CPU model with every feature the emulator knows, which is the
+    one that has PAN: with it the kernel reaches a task's memory only through its window."""
     if not PC:
         if kvm or not apic:
             sys.exit("--kvm and --no-apic are for the PC; a virt machine has neither")
-        return ["-machine", "virt"] + (["-cpu", "max"] if ARCH == "arm_64" else [])
+        return ["-machine", "virt"] + (["-cpu", VIRT_CPU[ARCH]] if ARCH in VIRT_CPU else [])
     if kvm:
         return ["-enable-kvm", "-cpu", "host"]
     model = "qemu64,+rdrand" if ARCH == "x86_64" else "qemu32,+rdrand,+nx"

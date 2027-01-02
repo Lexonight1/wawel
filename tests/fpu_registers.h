@@ -53,6 +53,21 @@ static uint32_t fpu_read(uint64_t *words) {
                       ".arch_extension nosimd\n mrs %0, FPCR" : "=&r"(control) : "r"(words) : "memory");
     return (uint32_t)control;
 }
+#elif defined(__arm__)
+enum { FPU_WORDS = 32 };
+#define FPU_CONTROL(rounding) ((uint32_t)(rounding) << 22) /* FPSCR */
+static void fpu_write(const uint64_t *words, uint32_t control) {
+    __asm__ volatile (".fpu neon\n vldmia %0!, {d0-d15}\n vldmia %0, {d16-d31}\n"
+                      "vmsr fpscr, %1\n .fpu none" : "+r"(words) : "r"(control) : "memory");
+}
+static uint32_t fpu_read(uint64_t *words) {
+    uint32_t control;
+    __asm__ volatile (".fpu neon\n vstmia %1!, {d0-d15}\n vstmia %1, {d16-d31}\n"
+                      "vmrs %0, fpscr\n .fpu none" : "=&r"(control), "+r"(words) : : "memory");
+    return control;
+}
+#else
+#error "no floating-point registers are known for this CPU"
 #endif
 
 #endif /* !_TESTS_FPU_REGISTERS_H_ */

@@ -12,10 +12,10 @@
 #define FRAME_PSTATE   264
 #define FRAME_SIZE     272
 
-/* struct arm64_cpu */
+/* struct arm_cpu */
 #define CPU_IDLE_STACK 8
 
-/* arm64_trap() marks the frame it returns with this bit when it did not take the
+/* arm_trap() marks the frame it returns with this bit when it did not take the
  * kernel lock: the frame is resumed as it is, with no lock to give up. A frame is
  * aligned to 16 bytes, so the bit is free. */
 #define FRAME_NO_LOCK  1

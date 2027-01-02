@@ -21,6 +21,10 @@
 #define memcpy       own_memcpy
 #include "../adapters/arch/arch_common/compiler_support.c"
 #include "../adapters/arch/arch_common/compiler_support_32.c"
+#pragma GCC diagnostic ignored "-Wpsabi" /* the result is checked by its words, not its registers */
+/* The name and the results ARM's compilers have for the division. Which registers a vector
+ * comes back in is the compiler's business; the order of its words is this file's. */
+#include "../adapters/arch/arm_32/include/aeabi.h"
 
 static uint64_t state = 1;
 static uint64_t random64(void) {
@@ -36,6 +40,8 @@ static void check_pair(uint64_t a, uint64_t b) {
     assert(own_udivmoddi4(a, b, &rest) == a / b && rest == a % b);
     assert(own_udivdi3(a, b) == a / b);
     assert(own_umoddi3(a, b) == a % b);
+    four_registers both = __aeabi_uldivmod(a, b);
+    assert((both[0] | (uint64_t)both[1] << 32) == a / b && (both[2] | (uint64_t)both[3] << 32) == a % b);
 }
 
 static void check_one(uint64_t a) {

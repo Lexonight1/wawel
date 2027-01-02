@@ -1,4 +1,5 @@
-/* Host test of the 64-bit ARM page tables: what the kernel's root of the upper half
+/* Host test of the ARM page tables, the 64-bit CPU's and, built as a program of 32 bits,
+ * the 32-bit one's: what the kernel's root of the upper half
  * maps, what a task's address space holds and frees again, and which pages a task may
  * touch. Frames are host memory, which the test's stand-in for the adapter's header
  * reaches at its own addresses. */
@@ -6,7 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../adapters/arch/arm_64/mmu.c"
+#include "../adapters/arch/arm_common/mmu.c"
 
 static unsigned allocated, frames_left = 1000;
 
@@ -35,6 +36,12 @@ enum { USER = MMU_MAP_USER, R = MMU_MAP_READ, W = MMU_MAP_WRITE, X = MMU_MAP_EXE
  * it is. */
 #define RIGHTS (DESC_USER | DESC_READ_ONLY | DESC_NO_KERNEL_EXEC | DESC_NO_USER_EXEC)
 #define KIND   (DESC_NORMAL | DESC_SHARED)
+/* Who may not execute a page the kernel does: user mode. On a 32-bit CPU the same bit would
+ * keep the kernel from it too, and user mode cannot execute what it cannot read. */
+#define WIDE (sizeof(uintptr_t) == 8)
+#define KERNEL_CODE (WIDE ? DESC_NO_USER_EXEC : 0)
+/* An address above the half that has one inside it in its low bits. */
+#define HALF_BITS (WIDE ? 39 : 31)
 
 static uint64_t kernel; /* the kernel's own space: a lower half with nothing in it */
 
@@ -49,7 +56,7 @@ static uint64_t leaf_of(uint64_t space, uint64_t virt_addr) {
  * each at the index of its physical gigabyte, and no further than the half reaches. */
 static void test_kernel_root(void) {
     uint64_t *root = table_at(pmm_alloc_frame());
-    arm64_kernel_root_init(root, 0x50000000ULL);               /* 256 MiB of RAM */
+    arm_kernel_root_init(root, 0x50000000ULL);               /* 256 MiB of RAM */
     /* Blocks, not tables: valid, bit 1 clear, born accessed, the same in every space. */
     assert((root[0] & (DESC_VALID | DESC_TABLE | DESC_ACCESSED | DESC_NOT_GLOBAL)) ==
            (DESC_VALID | DESC_ACCESSED));
@@ -58,18 +65,21 @@ static void test_kernel_root(void) {
     assert(is_leaf(root[0], 2) && is_leaf(root[1], 2) && !is_table(root[1], 2));
     assert(entry_phys(root[0]) == 0 && entry_phys(root[1]) == ARCH_RAM_BASE);
     /* The kernel executes RAM and never its devices; user mode touches neither. */
-    assert((root[1] & RIGHTS) == DESC_NO_USER_EXEC && (root[1] & KIND) == KIND);
+    assert((root[1] & RIGHTS) == KERNEL_CODE && (root[1] & KIND) == KIND);
     assert((root[0] & RIGHTS) == (DESC_NO_USER_EXEC | DESC_NO_KERNEL_EXEC) && (root[0] & KIND) == 0);
     for (unsigned i = 2; i < ENTRIES; i++) assert(root[i] == 0);
 
-    arm64_kernel_root_init(root, 0xC0000000ULL);               /* 2 GiB of RAM */
-    assert(entry_phys(root[2]) == 0x80000000ULL && root[3] == 0);
-    arm64_kernel_root_init(root, 0xC0000001ULL);               /* one byte into the next */
-    assert(entry_phys(root[3]) == 0xC0000000ULL && root[4] == 0);
-    arm64_kernel_root_init(root, ~0ULL);                       /* more than the half reaches */
-    assert(entry_phys(root[ENTRIES - 1]) == HALF_LIMIT - GIGABYTE);
-    for (unsigned i = 1; i < ENTRIES; i++) assert(entry_phys(root[i]) == i * GIGABYTE);
-    arm64_kernel_root_init(root, ARCH_RAM_BASE);               /* no RAM at all */
+    if (WIDE) {
+        arm_kernel_root_init(root, 0xC0000000ULL);             /* 2 GiB of RAM */
+        assert(entry_phys(root[2]) == 0x80000000ULL && root[3] == 0);
+        arm_kernel_root_init(root, 0xC0000001ULL);             /* one byte into the next */
+        assert(entry_phys(root[3]) == 0xC0000000ULL && root[4] == 0);
+    }
+    arm_kernel_root_init(root, ~0ULL);                         /* more than the half reaches */
+    unsigned reach = WIDE ? 512 : 2;
+    for (unsigned i = 1; i < reach; i++) assert(entry_phys(root[i]) == i * GIGABYTE && is_leaf(root[i], 2));
+    for (unsigned i = reach; i < ENTRIES; i++) assert(root[i] == 0);
+    arm_kernel_root_init(root, ARCH_RAM_BASE);               /* no RAM at all */
     assert(root[0] && root[1] == 0);
     pmm_free_frame((uint64_t)(uintptr_t)root);
 }
@@ -123,30 +133,30 @@ static void test_task_space(void) {
     assert(!mmu_check_user_page(first, CODE + PAGE_SIZE, false));
     assert((leaf_of(first, CODE + PAGE_SIZE) & RIGHTS) == (DESC_NO_KERNEL_EXEC | DESC_NO_USER_EXEC));
     assert(mmu_map_page(first, CODE + 2 * PAGE_SIZE, PHYS, R | X));
-    assert((leaf_of(first, CODE + 2 * PAGE_SIZE) & RIGHTS) == (DESC_READ_ONLY | DESC_NO_USER_EXEC));
+    assert((leaf_of(first, CODE + 2 * PAGE_SIZE) & RIGHTS) == (DESC_READ_ONLY | KERNEL_CODE));
 
     /* The other task sees none of it. */
     assert(mmu_virt_to_phys(second, CODE) == 0 && !mmu_check_user_page(second, STACK, false));
     /* Mapped twice: refused, and the first mapping stands. */
     assert(!mmu_map_page(first, CODE, PHYS + 0x5000, USER | R));
     assert(mmu_virt_to_phys(first, CODE) == PHYS);
-    /* Outside the 39-bit half: refused, and nothing is allocated for it. */
+    /* Outside the half: refused, and nothing is allocated for it. */
     unsigned tables = allocated;
-    assert(!mmu_map_page(first, 1ULL << 39, PHYS, R) && !mmu_map_page(first, ~0ULL << 12, PHYS, R));
-    assert(mmu_virt_to_phys(first, 1ULL << 39) == 0 && !mmu_check_user_page(first, ~0ULL << 12, false));
-    mmu_unmap_page(first, 1ULL << 39);
+    assert(!mmu_map_page(first, 1ULL << HALF_BITS, PHYS, R) && !mmu_map_page(first, ~0ULL << 12, PHYS, R));
+    assert(mmu_virt_to_phys(first, 1ULL << HALF_BITS) == 0 && !mmu_check_user_page(first, ~0ULL << 12, false));
+    mmu_unmap_page(first, 1ULL << HALF_BITS);
     assert(allocated == tables);
-    /* Nor is such an address the one inside the half that shares its low 39 bits: it is
+    /* Nor is such an address the one inside the half that shares its low bits: it is
      * not found where that one is mapped, and unmapping it takes nothing away. */
-    uint64_t above = (1ULL << 39) + CODE, kernel_half = (~0ULL << 39) + STACK;
+    uint64_t above = (1ULL << HALF_BITS) + CODE, kernel_half = (~0ULL << HALF_BITS) + STACK;
     assert(mmu_virt_to_phys(first, above) == 0 && !mmu_check_user_page(first, above, false));
     assert(mmu_virt_to_phys(first, kernel_half) == 0 && !mmu_check_user_page(first, kernel_half, false));
     mmu_unmap_page(first, above);
     mmu_unmap_page(first, kernel_half);
     assert(mmu_virt_to_phys(first, CODE) == PHYS && mmu_virt_to_phys(first, STACK) == PHYS + PAGE_SIZE);
     /* The last address of the half is inside it. */
-    assert(mmu_map_page(first, (1ULL << 39) - PAGE_SIZE, PHYS, USER | R));
-    assert(mmu_virt_to_phys(first, (1ULL << 39) - 1) == PHYS + 0xFFF);
+    assert(mmu_map_page(first, (1ULL << HALF_BITS) - PAGE_SIZE, PHYS, USER | R));
+    assert(mmu_virt_to_phys(first, (1ULL << HALF_BITS) - 1) == PHYS + 0xFFF);
 
     /* Unmapping takes the page away and nothing else; unmapping nothing is harmless. */
     mmu_unmap_page(first, CODE);
@@ -172,7 +182,7 @@ static void test_task_space(void) {
 static void test_blocks(void) {
     unsigned before = allocated;
     uint64_t space = mmu_create_address_space(kernel);
-    uint64_t gigabyte = 5 * GIGABYTE, two_mib = 1ULL << 21;
+    uint64_t gigabyte = WIDE ? 5 * GIGABYTE : 0, two_mib = 1ULL << 21;
     table_at(space)[index_at(gigabyte, 2)] = gigabyte | leaf_bits(USER | R);
     assert(mmu_virt_to_phys(space, gigabyte + 0x1234567) == gigabyte + 0x1234567);
     assert(mmu_check_user_page(space, gigabyte, false) && !mmu_check_user_page(space, gigabyte, true));

@@ -3,14 +3,16 @@
 # sanitizers, each fuzz target for a minute, each host test against broken copies of the
 # code it tests, the QEMU suites on the normal build and on each test-flag build, the same
 # on the PC with its CPU in 32-bit mode, the RISC-V machine's suite and the PC's suites
-# again on that machine, the same for the 32-bit RISC-V and the ARM machine, and three boot
-# loops (460 boots). More than an hour, 15 minutes of it the broken copies.
+# again on that machine, the same for the 32-bit RISC-V and for both ARM machines, and three
+# boot loops (460 boots). More than an hour, 15 minutes of it the broken copies.
 #
 #   tests/regression.sh [log-directory] [part ...]   (default: build/regression, every part)
 #
-# The parts are host, broken, riscv, riscv32, pc, pc32, arm, boots and final, and they need nothing
-# of one another but the tree they run in: in a copy of the tree each (git worktree), they
-# can run at the same time. LISTS='[a-e]*' gives the part broken those lists only.
+# The parts are host, broken, one for each machine by the name of its folder under
+# adapters/arch (x86_64, x86_32, riscv_64, riscv_32, arm_64, arm_32), boots and final, and
+# they need nothing of one another but the tree they run in: in a copy of the tree each (git
+# worktree), they can run at the same time. A machine's steps begin with its name.
+# LISTS='[a-e]*' gives the part broken those lists only.
 # STEPS='boot|router' runs the steps whose names match that expression and no others, which
 # splits a part into several; how many were left out is said at the end.
 #
@@ -24,12 +26,13 @@ set -u
 cd "$(dirname "$0")/.."
 
 # An option is not a log directory: print the text above and run nothing.
-case "${1:-}" in -*) sed -n '2,19p' "$0"; exit 2 ;; esac
+case "${1:-}" in -*) sed -n '2,21p' "$0"; exit 2 ;; esac
 LOGS=${1:-build/regression}
 [ $# -eq 0 ] || shift
-PARTS=${*:-host broken riscv riscv32 pc pc32 arm boots final}
+MACHINES='riscv_64 riscv_32 x86_64 x86_32 arm_64 arm_32'
+PARTS=${*:-host broken $MACHINES boots final}
 for part in $PARTS; do
-    case $part in host|broken|riscv|riscv32|pc|pc32|arm|boots|final) ;; *) echo "no such part: $part"; exit 2 ;; esac
+    case " host broken $MACHINES boots final " in *" $part "*) ;; *) echo "no such part: $part"; exit 2 ;; esac
 done
 mkdir -p "$LOGS" || exit 2
 ROUTER="python3 tests/fs_router_qemu.py"
@@ -41,7 +44,7 @@ left_out=0
 report() {
     steps=$((steps + 1))
     [ "$1" = PASS ] || failed=$((failed + 1))
-    printf '%-5s %4ss  %-18s %s\n' "$1" "$2" "$3" "$4"
+    printf '%-5s %4ss  %-27s %s\n' "$1" "$2" "$3" "$4"
 }
 
 # run <step> <command...>: a step passes when its command exits 0 within 400 seconds
@@ -85,7 +88,7 @@ done
 # The host needs the 32-bit C library and the 32-bit sanitizer libraries.
 echo "## host tests in 32 bits"
 for target in $(awk -F: '/^test-[a-z0-9-]*:/ {t=$1} /^\t.*call host_test/ {print t}' Makefile | uniq); do
-    [[ $target = test-x86-* || $target = test-riscv-mmu || $target = test-riscv-syscall-frame ]] && continue
+    [[ $target = test-x86-* || $target = test-riscv-mmu || $target = test-riscv-syscall-frame || $target = test-arm-* ]] && continue
     run "b32-${target#test-}" make -j1 "$target" BITS=32
     run "b32-san-${target#test-}" make -j1 "$target" BITS=32 SANITIZE=1
 done
@@ -130,18 +133,19 @@ build_for() {
     fi
 }
 # The RISC-V machine the steps below are for: riscv_suites() says which.
-rv() { local step=$1; shift; on "$RV_ARCH" "$RV$step" "$@"; }
+rv() { local step=$1; shift; on "$RV_ARCH" "${RV_ARCH}_$step" "$@"; }
 # The PC the steps below are for: pc_suites() says which.
-pc() { local step=$1; shift; on "$PC_ARCH" "$PC$step" "$@"; }
+pc() { local step=$1; shift; on "$PC_ARCH" "${PC_ARCH}_$step" "$@"; }
 pc_build() { build_for "$PC_ARCH" "${1:-}"; }
 rv_build() { build_for "$RV_ARCH" "${1:-}"; }
-arm() { on arm_64 "$@"; }
-arm_build() { build_for arm_64 "${1:-}"; }
+# The ARM machine the steps below are for: arm_suites() says which.
+arm() { local step=$1; shift; on "$ARM_ARCH" "${ARM_ARCH}_$step" "$@"; }
+arm_build() { build_for "$ARM_ARCH" "${1:-}"; }
 
-# riscv_suites <machine> <what its steps' names begin with>: its own suite, then the PC's
+# riscv_suites <machine>: its own suite, then the PC's
 # on it. Its kernel is built in a directory of its own and does not disturb the PC's.
 riscv_suites() {
-RV_ARCH=$1 RV=$2
+RV_ARCH=$1
 echo "## $RV_ARCH"
 rv_build
 rv boot           python3 tests/riscv_boot_qemu.py
@@ -207,13 +211,13 @@ rv restart_left   python3 tests/driver_restart_qemu.py --cpus 4
 rv_build
 }
 
-part_riscv() { riscv_suites riscv_64 rv_; }
-part_riscv32() { riscv_suites riscv_32 rv32_; }
+part_riscv_64() { riscv_suites riscv_64; }
+part_riscv_32() { riscv_suites riscv_32; }
 
-# pc_suites <machine> <what its steps' names begin with>: the PC with its CPU in 64-bit mode
+# pc_suites <machine>: the PC with its CPU in 64-bit mode
 # or in 32-bit mode, two systems of one machine, each in a build directory of its own.
 pc_suites() {
-PC_ARCH=$1 PC=$2
+PC_ARCH=$1
 echo "## the PC: $PC_ARCH"
 pc_build
 # The boot loader by itself: for the 64-bit PC it is the host part's test-boot-qemu.
@@ -315,65 +319,73 @@ pc no_display_tcg   $ROUTER --cpus 1 --no-apic --normal-build --no-display
 pc_build
 }
 
-part_pc() { pc_suites x86_64 ""; }
-part_pc32() { pc_suites x86_32 pc32_; }
+part_x86_64() { pc_suites x86_64; }
+part_x86_32() { pc_suites x86_32; }
 
-part_arm() {
-# The ARM system, in a build directory of its own too: its own suite, then the PC's suites
-# on it as on the RISC-V machine, typed on a virtio keyboard with the display attached.
-echo "## ARM"
+# The ARM system of one size ($1): its own suite, then the
+# PC's suites on it as on the RISC-V machine, typed on a virtio keyboard with the display
+# attached.
+arm_suites() {
+ARM_ARCH=$1
+echo "## $ARM_ARCH"
 arm_build
-run arm64_boot     python3 tests/arm64_boot_qemu.py
-echo "## the suites on ARM"
-arm arm_router_1     $ROUTER --cpus 1 --normal-build
-arm arm_router_4     $ROUTER --cpus 4 --normal-build
-arm arm_no_display   $ROUTER --cpus 4 --normal-build --no-display
-arm arm_user_fault_1 python3 tests/user_fault_qemu.py --cpus 1
-arm arm_user_fault_4 python3 tests/user_fault_qemu.py --cpus 4
-arm arm_srv_attack_1 python3 tests/server_attack_qemu.py --cpus 1
-arm arm_srv_attack_4 python3 tests/server_attack_qemu.py --cpus 4
-arm arm_exhaust_1    python3 tests/exhaust_qemu.py --cpus 1
-arm arm_exhaust_4    python3 tests/exhaust_qemu.py --cpus 4
-arm arm_time_slice_1 python3 tests/time_slice_qemu.py --cpus 1
-arm arm_fpu_1        python3 tests/fpu_qemu.py --cpus 1
-arm arm_large_1      python3 tests/large_qemu.py --cpus 1
-arm arm_time_slice_4 python3 tests/time_slice_qemu.py --cpus 4
-arm arm_fpu_4        python3 tests/fpu_qemu.py --cpus 4
-arm arm_large_4      python3 tests/large_qemu.py --cpus 4
-arm arm_pool_1       python3 tests/fs_pool_qemu.py --cpus 1
-arm arm_pool_4       python3 tests/fs_pool_qemu.py --cpus 4
-arm arm_sharded_1    python3 tests/exofs_sharded_qemu.py --cpus 1
-arm arm_sharded_4    python3 tests/exofs_sharded_qemu.py --cpus 4
-arm arm_sync_ipc_1   python3 tests/sync_ipc_qemu.py --cpus 1
-arm arm_sync_ipc_4   python3 tests/sync_ipc_qemu.py --cpus 4
-arm arm_notify       python3 tests/notification_qemu.py --cpus 4
-arm arm_ipc_sender   python3 tests/ipc_sender_qemu.py --cpus 4
-arm arm_idle_1       python3 tests/idle_qemu.py --cpus 1
-arm arm_idle_4       python3 tests/idle_qemu.py --cpus 4
-arm arm_console_switch_1 python3 tests/console_switch_qemu.py --cpus 1
-arm arm_console_switch_4 python3 tests/console_switch_qemu.py --cpus 4
+arm boot     python3 tests/arm_boot_qemu.py
+echo "## the suites on $ARM_ARCH"
+arm router_1     $ROUTER --cpus 1 --normal-build
+arm router_4     $ROUTER --cpus 4 --normal-build
+arm no_display   $ROUTER --cpus 4 --normal-build --no-display
+# What a program may set against the kernel: its stack pointer, and in 32 bits Thumb and big-endian.
+arm state_1      python3 tests/segment_qemu.py --cpus 1
+arm state_4      python3 tests/segment_qemu.py --cpus 4
+arm user_fault_1 python3 tests/user_fault_qemu.py --cpus 1
+arm user_fault_4 python3 tests/user_fault_qemu.py --cpus 4
+arm srv_attack_1 python3 tests/server_attack_qemu.py --cpus 1
+arm srv_attack_4 python3 tests/server_attack_qemu.py --cpus 4
+arm exhaust_1    python3 tests/exhaust_qemu.py --cpus 1
+arm exhaust_4    python3 tests/exhaust_qemu.py --cpus 4
+arm time_slice_1 python3 tests/time_slice_qemu.py --cpus 1
+arm fpu_1        python3 tests/fpu_qemu.py --cpus 1
+arm large_1      python3 tests/large_qemu.py --cpus 1
+arm time_slice_4 python3 tests/time_slice_qemu.py --cpus 4
+arm fpu_4        python3 tests/fpu_qemu.py --cpus 4
+arm large_4      python3 tests/large_qemu.py --cpus 4
+arm pool_1       python3 tests/fs_pool_qemu.py --cpus 1
+arm pool_4       python3 tests/fs_pool_qemu.py --cpus 4
+arm sharded_1    python3 tests/exofs_sharded_qemu.py --cpus 1
+arm sharded_4    python3 tests/exofs_sharded_qemu.py --cpus 4
+arm sync_ipc_1   python3 tests/sync_ipc_qemu.py --cpus 1
+arm sync_ipc_4   python3 tests/sync_ipc_qemu.py --cpus 4
+arm notify       python3 tests/notification_qemu.py --cpus 4
+arm ipc_sender   python3 tests/ipc_sender_qemu.py --cpus 4
+arm idle_1       python3 tests/idle_qemu.py --cpus 1
+arm idle_4       python3 tests/idle_qemu.py --cpus 4
+arm console_switch_1 python3 tests/console_switch_qemu.py --cpus 1
+arm console_switch_4 python3 tests/console_switch_qemu.py --cpus 4
 arm_build -DEXO_FS_CRASH_TEST
-arm arm_crash_1      python3 tests/fs_crash_qemu.py --cpus 1
-arm arm_crash_4      python3 tests/fs_crash_qemu.py --cpus 4
+arm crash_1      python3 tests/fs_crash_qemu.py --cpus 1
+arm crash_4      python3 tests/fs_crash_qemu.py --cpus 4
 arm_build -DEXO_PRIVACY_TEST
-arm arm_privacy_1    python3 tests/ipc_sender_qemu.py --privacy --cpus 1
-arm arm_privacy_4    python3 tests/ipc_sender_qemu.py --privacy --cpus 4
+arm privacy_1    python3 tests/ipc_sender_qemu.py --privacy --cpus 1
+arm privacy_4    python3 tests/ipc_sender_qemu.py --privacy --cpus 4
 arm_build -DEXO_TRACE
-arm arm_trace_1      python3 tests/trace_qemu.py --cpus 1
-arm arm_trace_4      python3 tests/trace_qemu.py --cpus 4
+arm trace_1      python3 tests/trace_qemu.py --cpus 1
+arm trace_4      python3 tests/trace_qemu.py --cpus 4
 arm_build -DEXO_QUEUE_ATTACK_TEST
-arm arm_queue_attack_1 python3 tests/queue_attack_qemu.py --cpus 1
-arm arm_queue_attack_4 python3 tests/queue_attack_qemu.py --cpus 4
+arm queue_attack_1 python3 tests/queue_attack_qemu.py --cpus 1
+arm queue_attack_4 python3 tests/queue_attack_qemu.py --cpus 4
 arm_build -DEXO_CONSOLE_LOG_TEST
-arm arm_console_log_1 python3 tests/console_log_qemu.py --cpus 1
-arm arm_console_log_4 python3 tests/console_log_qemu.py --cpus 4
+arm console_log_1 python3 tests/console_log_qemu.py --cpus 1
+arm console_log_4 python3 tests/console_log_qemu.py --cpus 4
 arm_build -DEXO_DRIVER_RESTART_TEST=1
-arm arm_restart_1    python3 tests/driver_restart_qemu.py --cpus 1
-arm arm_restart_4    python3 tests/driver_restart_qemu.py --cpus 4
+arm restart_1    python3 tests/driver_restart_qemu.py --cpus 1
+arm restart_4    python3 tests/driver_restart_qemu.py --cpus 4
 arm_build -DEXO_DRIVER_RESTART_TEST=2
-arm arm_restart_left python3 tests/driver_restart_qemu.py --cpus 4
+arm restart_left python3 tests/driver_restart_qemu.py --cpus 4
 arm_build
 }
+
+part_arm_64() { arm_suites arm_64; }
+part_arm_32() { arm_suites arm_32; }
 
 part_boots() {
 echo "## boot loops"
@@ -389,18 +401,19 @@ build
 build_for riscv_64
 build_for riscv_32
 build_for x86_32
-arm_build
+build_for arm_64
+build_for arm_32
 # A normal kernel has nothing of the flight recorder in it: not a function, not a byte of
 # its ring. A hook that was not compiled out would show here as a symbol.
-if readelf -sW build/kernel.elf build/{x86_32,riscv_64,riscv_32,arm_64}/kernel.elf | grep -q 'exo_trace\| ring$'; then
+if readelf -sW build/kernel.elf build/{x86_32,riscv_64,riscv_32,arm_64,arm_32}/kernel.elf | grep -q 'exo_trace\| ring$'; then
     report FAIL 0 trace_off "a normal kernel holds a symbol of the flight recorder"
 else
     report PASS 0 trace_off "no kernel of a normal build holds anything of the flight recorder"
 fi
-if grep -q -- '-DEXO_' build/.cflags build/{x86_32,riscv_64,riscv_32,arm_64}/.cflags; then
+if grep -q -- '-DEXO_' build/.cflags build/{x86_32,riscv_64,riscv_32,arm_64,arm_32}/.cflags; then
     report FAIL 0 normal_build "a .cflags under build/ still has a test flag"
 else
-    report PASS 0 normal_build "restored, no test flag in any of the five build directories"
+    report PASS 0 normal_build "restored, no test flag in any of the six build directories"
 fi
 
 }

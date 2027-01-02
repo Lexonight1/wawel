@@ -13,9 +13,16 @@ MAKEFLAGS += -j4
 include adapters/arch/$(ARCH)/arch.mk
 ARCH_INC = $(addprefix -I,$(wildcard $(addsuffix /include,$(ARCH_DIRS))))
 
-CFLAGS  = $(ARCH_CFLAGS) -ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns \
+# Two things are said to GCC and to clang in different words: that the loop of a memset() is
+# not to be made a call of memset(), and that a cast may not raise alignment. clang needs no
+# word for the first beside -fno-builtin, and its plain warning for the second is the strict
+# one. check-cast-align tries the second on every build.
+COMPILER_CFLAGS = $(if $(findstring clang,$(CC)),-Werror=cast-align,\
+                  -fno-tree-loop-distribute-patterns -Werror=cast-align -Wcast-align=strict)
+
+CFLAGS  = $(ARCH_CFLAGS) -ffreestanding -fno-builtin \
           -nostdlib -fno-pic -fno-pie -fstack-protector-strong \
-          -Wall -Wextra -Werror=cast-align -Wcast-align=strict \
+          -Wall -Wextra $(strip $(COMPILER_CFLAGS)) \
           -Werror=int-to-pointer-cast -Werror=pointer-to-int-cast -Os -MMD -MP \
           -Icore -Icore/cap -Icore/mm -Icore/sched \
           -Iports -Iports/inbound -Iports/outbound \
@@ -70,7 +77,7 @@ print-user-toolchain:
 $(BUILD):
 	mkdir -p $(BUILD)
 
-.PHONY: force_cflags test-pci-cap test-ahci-probe test-ahci-dma test-block test-block-cq test-block-async test-boot-image test-fs-bench test-boot-qemu test-cap-id test-cap-account test-dma-pin test-mmu test-pmm test-memory-map test-entropy test-virtio-blk test-virtio-task-queue test-riscv-mmu test-riscv-syscall-frame test-riscv-memory-map test-fdt test-spawn test-compiler-support test-tsc test-acpi test-syscall-frame test-arch-template test-fs-ring test-console-ring test-console-log test-console-text test-console-switch test-ring-races test-fs-router-pool test-fs-server-async test-fs-server-blocks test-fs-power-loss test-pbkdf2 test-sign-in test-driver-supervise test-ns test-ipc-sender test-notification test-sync-ipc test-sched-io test-sched-slices test-sched-fpu test-x86-fpu test-x86-context test-x86-32 test-x86-trap-entry test-sched-family test-syscall-io test-syscall-enter test-trap-policy test-exofs-shards test-sharded-img fuzz-spawn fuzz-exofs-mount fuzz-syscall dev-image run-dev
+.PHONY: force_cflags test-pci-cap test-ahci-probe test-ahci-dma test-block test-block-cq test-block-async test-boot-image test-fs-bench test-boot-qemu test-cap-id test-cap-account test-dma-pin test-mmu test-pmm test-memory-map test-entropy test-virtio-blk test-virtio-task-queue test-riscv-mmu test-riscv-syscall-frame test-arm-mmu test-arm-syscall-frame test-riscv-memory-map test-fdt test-spawn test-compiler-support test-tsc test-acpi test-syscall-frame test-arch-template test-fs-ring test-console-ring test-console-log test-console-text test-console-switch test-ring-races test-fs-router-pool test-fs-server-async test-fs-server-blocks test-fs-power-loss test-pbkdf2 test-sign-in test-driver-supervise test-ns test-ipc-sender test-notification test-sync-ipc test-sched-io test-sched-slices test-sched-fpu test-x86-fpu test-x86-context test-x86-32 test-x86-trap-entry test-sched-family test-syscall-io test-syscall-enter test-trap-policy test-exofs-shards test-sharded-img fuzz-spawn fuzz-exofs-mount fuzz-syscall dev-image run-dev
 force_cflags:
 
 # Host tests: Linux programs built from the kernel's own sources.
@@ -191,10 +198,19 @@ test-riscv-syscall-frame: | $(BUILD)
 	$(call host_test,riscv_syscall_frame_test,-Iadapters/arch/riscv_64/include $(RISCV_FRAME_TEST))
 	$(call host_test,riscv_32_syscall_frame_test,-m32 -Iadapters/arch/riscv_32/include $(RISCV_FRAME_TEST))
 
-# The 64-bit ARM page tables, with the register, the TLB flushes and where a frame is
-# reached replaced.
-test-arm64-mmu: | $(BUILD)
-	$(call host_test,arm64_mmu_test,-Iadapters/arch/arm_64/include -include tests/arm64_mmu_host_stubs.h tests/arm64_mmu_test.c)
+# The ARM page tables, with the register, the TLB flushes and where a frame is reached
+# replaced: the 64-bit CPU's, then, as a program of 32 bits, the 32-bit one's.
+ARM_MMU_TEST = -Iadapters/arch/arm_common/include -include tests/arm_mmu_host_stubs.h tests/arm_mmu_test.c
+test-arm-mmu: | $(BUILD)
+	$(if $(HOST_32),$(error test-arm-mmu builds both sizes by itself: run it without BITS=32))
+	$(call host_test,arm_mmu_test,-Iadapters/arch/arm_64/include $(ARM_MMU_TEST))
+	$(call host_test,arm_32_mmu_test,-m32 -Iadapters/arch/arm_32/include $(ARM_MMU_TEST))
+
+# Which saved register a syscall's number, arguments and results are in, in both sizes.
+test-arm-syscall-frame: | $(BUILD)
+	$(if $(HOST_32),$(error test-arm-syscall-frame builds both sizes by itself: run it without BITS=32))
+	$(call host_test,arm_syscall_frame_test,-Iadapters/arch/arm_64/include tests/arm_syscall_frame_test.c)
+	$(call host_test,arm_32_syscall_frame_test,-m32 -Iadapters/arch/arm_32/include tests/arm_syscall_frame_test.c)
 
 # The RISC-V machine's memory map as the frame allocator is given it, from a device tree.
 test-riscv-memory-map: | $(BUILD)
@@ -447,7 +463,7 @@ NM          = $(patsubst %objcopy,%nm,$(OBJCOPY))
 .PHONY: check-cast-align
 check-cast-align:
 	@$(CC) $(filter-out -MMD -MP,$(CFLAGS)) -fsyntax-only tools/cast_align_probe.c 2>&1 | \
-		grep -q "error: cast increases required alignment" || { \
+		grep -q "error: cast .*increases required alignment" || { \
 		echo "ERROR: $(CC) accepts a cast that raises alignment (tools/cast_align_probe.c):"; \
 		echo "       the flags in CFLAGS do not do what they are there for"; exit 1; }
 

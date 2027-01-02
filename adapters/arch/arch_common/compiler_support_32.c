@@ -88,3 +88,8 @@ uint64_t __umoddi3(uint64_t dividend, uint64_t divisor) {
     __udivmoddi4(dividend, divisor, &rest);
     return rest;
 }
+
+/* ARM's compilers call the division by a name and with results of their own. */
+#ifdef __ARM_EABI__
+#include "aeabi.h"
+#endif

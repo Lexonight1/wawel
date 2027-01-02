@@ -35,7 +35,7 @@ uint32_t arm_gic_line(uint32_t taken);
 void arm_gic_served(uint32_t taken);
 
 /* The line the CPU's own timer raises (the virtual timer of the tree's
- * "arm,armv8-timer" node); 0 if the tree does not say. */
+ * "arm,armv8-timer" or "arm,armv7-timer" node); 0 if the tree does not say. */
 uint32_t arm_timer_line(void);
 
 #endif /* !_ARCH_ARM_COMMON_GIC_H_ */

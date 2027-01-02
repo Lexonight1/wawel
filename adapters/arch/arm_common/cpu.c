@@ -23,18 +23,18 @@ static bool fdt_opened;
 /* The kernel's two root tables. The upper half is where it runs and reaches every frame
  * and device, on every CPU and whatever task is running. The lower half is the kernel's
  * own address space, the one a CPU is in when it runs no task: in .bss, so empty. */
-uint64_t arm64_kernel_upper[512] __attribute__((aligned(4096))); /* boot_entry.S loads it on a started CPU */
+uint64_t arm_kernel_upper[512] __attribute__((aligned(4096))); /* boot_entry.S loads it on a started CPU */
 static uint64_t kernel_lower[512] __attribute__((aligned(4096)));
 
 /* Where the device tree is. A boot loader that follows the Linux protocol passes its
- * address in x0. The emulator's own loader of an ELF image passes 0 and leaves the tree
+ * address in a register (arm_boot_info). The emulator's own loader of an ELF image passes 0 and leaves the tree
  * at the start of RAM, the one address its machine promises (measured:
  * reference/arm64-port.md). The tree is first read for the console, while the entry
  * stub's table is still in use, which maps the first gigabyte of RAM and no more: a tree
  * anywhere else is not read, and the boot then stops for want of one. */
 const struct fdt *machine_fdt(void) {
     if (fdt_opened) return &fdt;
-    uint64_t at = arm_boot_info.x0 ? arm_boot_info.x0 : ARCH_RAM_BASE;
+    uint64_t at = arm_boot_info.tree ? arm_boot_info.tree : ARCH_RAM_BASE;
     if (at < ARCH_RAM_BASE || at >= ARCH_RAM_LIMIT) return 0;
     fdt_opened = fdt_open(&fdt, arch_phys_ptr(at));
     return fdt_opened ? &fdt : 0;
@@ -47,15 +47,10 @@ static __attribute__((noreturn)) void cpu_fatal(const char *reason) {
 
 /* What every CPU does once it runs on the kernel's own root of the upper half. With PAN
  * the kernel's access to a page a task can reach is a fault, except inside the
- * user-access window: the bit is set now and, with SCTLR_EL1.SPAN clear, by the CPU on
- * every exception it takes to the kernel. And the lower half, which the entry stub
+ * user-access window. And the lower half, which the entry stub
  * closed, is opened again on a table with nothing in it. */
 static void protect_this_cpu(void) {
-    if (arm_pan) {
-        sysreg_write(SCTLR_EL1, sysreg_read(SCTLR_EL1) & ~SCTLR_SPAN);
-        sysreg_sync();
-        __asm__ volatile (".inst 0xd500419f"); /* msr pan, #1 */
-    }
+    if (arm_pan) cpu_forbid_user_pages();
     mmu_switch_space(arch_ptr_phys(kernel_lower));
     sysreg_write(TCR_EL1, sysreg_read(TCR_EL1) & ~TCR_LOWER_HALF_OFF);
     sysreg_sync();
@@ -63,27 +58,27 @@ static void protect_this_cpu(void) {
 
 void arch_cpu_init(void) {
     if (!machine_fdt()) {
-        kprint("[BOOT] The boot loader's word (x0): ");
-        kprint_hex(arm_boot_info.x0);
+        kprint("[BOOT] The boot loader's word for the device tree: ");
+        kprint_hex(arm_boot_info.tree);
         cpu_fatal("\n[BOOT] FATAL: no readable device tree there, or at the start of RAM if it is 0.\n");
     }
     uint64_t ram_end = machine_ram_end();
     if (ram_end <= ARCH_RAM_BASE)
         cpu_fatal("[BOOT] FATAL: the device tree describes no memory this kernel can use.\n");
 
-    kprint("[CPU] 64-bit ARM, main ID register ");
+    kprint("[CPU] " ARM_NAME ", main ID register ");
     kprint_hex(sysreg_read(MIDR_EL1));
     kprint("\n");
 
-    arm_pan = MMFR1_PAN(sysreg_read(ID_AA64MMFR1_EL1)) != 0;
+    arm_pan = cpu_has_pan();
     kprint(arm_pan ? "[CPU] Kernel access to user pages: off outside the access window (PAN)\n"
-                       : "[CPU] This CPU has no PAN: the kernel's access to user pages is not restricted\n");
+                   : "[CPU] This CPU has no PAN: the kernel's access to user pages is not restricted\n");
 
     /* The entry stub's two tables were what it took to get here. The kernel's own root
      * for the upper half maps the same gigabyte the same way, so nothing moves under
      * this code when it is loaded, and all of RAM besides. */
-    arm64_kernel_root_init(arm64_kernel_upper, ram_end);
-    sysreg_write(TTBR1_EL1, arch_ptr_phys(arm64_kernel_upper));
+    arm_kernel_root_init(arm_kernel_upper, ram_end);
+    sysreg_write(TTBR1_EL1, arch_ptr_phys(arm_kernel_upper));
     sysreg_sync();
     arch_flush_everything();
     protect_this_cpu();
@@ -92,20 +87,18 @@ void arch_cpu_init(void) {
 
 /* In .bss, which kmain() clears: the boot CPU is index 0 without anything having been
  * written. The others are filled in as arch_smp_init() starts them. */
-struct arm64_cpu arm64_cpus[EXO_MAX_CPUS];
+struct arm_cpu arm_cpus[EXO_MAX_CPUS];
 static uint32_t cpu_count = 1;
 /* Where each started CPU waits when it has no task. The boot CPU's is the stack kmain()
  * hands over. */
 static uint8_t idle_stacks[EXO_MAX_CPUS][4096] __attribute__((aligned(16)));
 
 #define CPU_START_TIMEOUT_US 1000000ULL /* how long a started CPU gets to report in */
-/* MPIDR_EL1's four affinity fields: what the device tree names a CPU by ("reg"). */
-#define CPU_NAME(mpidr) ((mpidr) & 0xFF00FFFFFFULL)
 
-extern void arm64_secondary_entry(void);
+extern void arm_secondary_entry(void);
 
 uint32_t arch_cpu_id(void) {
-    return arm64_this_cpu()->index;
+    return arm_this_cpu()->index;
 }
 
 uint32_t arch_cpu_count(void) {
@@ -113,11 +106,11 @@ uint32_t arch_cpu_count(void) {
 }
 
 bool arch_cpu_online(uint32_t cpu) {
-    return cpu < cpu_count && __atomic_load_n(&arm64_cpus[cpu].online, __ATOMIC_ACQUIRE);
+    return cpu < cpu_count && __atomic_load_n(&arm_cpus[cpu].online, __ATOMIC_ACQUIRE);
 }
 
 uint64_t arch_cpu_idle_stack_top(void) {
-    return arm64_this_cpu()->idle_stack_top;
+    return arm_this_cpu()->idle_stack_top;
 }
 
 void arm_cpu_setup(void) {
@@ -131,8 +124,8 @@ void arm_cpu_setup(void) {
 /* Called by boot_entry.S on a CPU the boot CPU has started, on that CPU's idle stack. The
  * timer and the devices interrupt the boot CPU only, as the tick does on a PC: this CPU
  * is asked for through another CPU's call. */
-__attribute__((noreturn)) void arm64_secondary_main(void) {
-    struct arm64_cpu *cpu = arm64_this_cpu();
+__attribute__((noreturn)) void arm_secondary_main(void) {
+    struct arm_cpu *cpu = arm_this_cpu();
     protect_this_cpu();
     arm_cpu_setup();
     cpu->gic_mask = arm_gic_cpu_init();
@@ -140,22 +133,9 @@ __attribute__((noreturn)) void arm64_secondary_main(void) {
     arch_enter_idle(cpu->idle_stack_top);
 }
 
-/* A call into the firmware (the Power State Coordination Interface), by the instruction
- * the device tree names for it: "hvc" here, where a hypervisor or the emulator answers.
- * The function in x0, three arguments, the result in x0. */
-static int64_t firmware_call(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t arg3) {
-    register uint64_t x0 __asm__("x0") = function;
-    register uint64_t x1 __asm__("x1") = arg1;
-    register uint64_t x2 __asm__("x2") = arg2;
-    register uint64_t x3 __asm__("x3") = arg3;
-    __asm__ volatile ("hvc #0" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3) : :
-                      "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
-                      "x16", "x17", "memory");
-    return (int64_t)x0;
-}
-
 /* The firmware's function that starts a CPU, from the device tree's /psci node; 0 if
- * the tree has none this kernel can call. */
+ * the tree has none this kernel can call, which it does by the instruction "hvc", where a
+ * hypervisor or the emulator answers (cpu_firmware_call()). */
 static uint64_t cpu_on_function(const struct fdt *fdt) {
     int psci = fdt_node(fdt, "/psci");
     uint32_t len = 0;
@@ -169,12 +149,12 @@ static uint64_t cpu_on_function(const struct fdt *fdt) {
 /* Start the CPU the tree names `name` as the next CPU. False if the firmware refuses or
  * the CPU does not report in. */
 static bool start_cpu(uint64_t function, uint64_t name) {
-    struct arm64_cpu *cpu = &arm64_cpus[cpu_count];
-    *cpu = (struct arm64_cpu){
+    struct arm_cpu *cpu = &arm_cpus[cpu_count];
+    *cpu = (struct arm_cpu){
         .idle_stack_top = (uint64_t)(uintptr_t)&idle_stacks[cpu_count][sizeof(idle_stacks[0])],
         .name = name, .index = cpu_count,
     };
-    if (firmware_call(function, name, arch_ptr_phys(arm64_secondary_entry), (uintptr_t)cpu) != 0) return false;
+    if (cpu_firmware_call(function, name, arch_ptr_phys(arm_secondary_entry), (uintptr_t)cpu) != 0) return false;
     uint64_t deadline = exo_clock_deadline_us(CPU_START_TIMEOUT_US);
     for (;;) {
         bool expired = exo_clock_passed(deadline);
@@ -185,9 +165,9 @@ static bool start_cpu(uint64_t function, uint64_t name) {
 }
 
 void arch_smp_init(uint64_t bsp_idle_stack_top) {
-    struct arm64_cpu *boot = arm64_this_cpu();
+    struct arm_cpu *boot = arm_this_cpu();
     boot->idle_stack_top = bsp_idle_stack_top;
-    boot->name = CPU_NAME(sysreg_read(MPIDR_EL1));
+    boot->name = ARM_CPU_NAME(sysreg_read(MPIDR_EL1));
     __atomic_store_n(&boot->online, 1, __ATOMIC_RELEASE);
 
     const struct fdt *fdt = machine_fdt();
@@ -223,18 +203,18 @@ void arch_smp_init(uint64_t bsp_idle_stack_top) {
 /* One CPU calls another through the interrupt controller, and the call carries its
  * reason as its number. */
 void arch_send_ipi(uint32_t target_cpu, enum exo_ipi kind) {
-    if (arch_cpu_online(target_cpu)) arm_gic_call(arm64_cpus[target_cpu].gic_mask, (uint32_t)kind);
+    if (arch_cpu_online(target_cpu)) arm_gic_call(arm_cpus[target_cpu].gic_mask, (uint32_t)kind);
 }
 
 /* Were interrupts on? They are off from here. */
 uint64_t arch_irq_save(void) {
-    uint64_t masks = sysreg_read(DAIF);
-    __asm__ volatile ("msr DAIFSet, #2");
-    return !(masks & DAIF_IRQ);
+    bool on = cpu_interrupts_on();
+    cpu_interrupts_off();
+    return on;
 }
 
 void arch_irq_restore(uint64_t flags) {
-    if (flags) __asm__ volatile ("msr DAIFClr, #2");
+    if (flags) cpu_interrupts_allow();
 }
 
 void arch_cpu_pause(void) {
@@ -246,6 +226,6 @@ void arch_cpu_halt(void) {
 }
 
 void arch_halt_forever(void) {
-    __asm__ volatile ("msr DAIFSet, #0xf");
+    cpu_everything_off();
     for (;;) __asm__ volatile ("wfi");
 }

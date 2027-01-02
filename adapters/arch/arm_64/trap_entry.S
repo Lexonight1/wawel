@@ -6,25 +6,25 @@
  * expected: a synchronous exception from a task, which is a syscall or the task's
  * fault, and an interrupt from a task or from the kernel, where only the idle loop
  * runs with interrupts on. Every other entry is a fault in the kernel itself:
- * arm64_kernel_trap() is told which entry was taken, reports it and does not return,
+ * arm_kernel_trap() is told which entry was taken, reports it and does not return,
  * which is why such an entry may overwrite x0.
  *
  * Entry. The CPU has already changed to the kernel's stack pointer (SP_EL1) and masked
  * every interrupt. Coming from a task, that stack pointer is the top of the task's
  * kernel stack: it was left there by the return that started the task, since a task's
- * frame is always the topmost thing on its kernel stack (arm64_trap() checks that it
+ * frame is always the topmost thing on its kernel stack (arm_trap() checks that it
  * is). The frame is built below it.
  *
- * Exit, as on every architecture of this kernel: arm64_trap() returns the frame to
+ * Exit, as on every architecture of this kernel: arm_trap() returns the frame to
  * resume or 0 for "nothing to run". The CPU moves to that frame's stack, or to its idle
- * stack, and only then gives up the kernel lock (arm64_trap_complete()), because
+ * stack, and only then gives up the kernel lock (arm_trap_complete()), because
  * until then it still stands on the stack of the task it left. */
 #include "frame_layout.h"
 
 .macro KERNEL_FAULT number
     .balign 128
     mov     x0, #\number
-    b       arm64_kernel_trap
+    b       arm_kernel_trap
 .endm
 
 .macro TRAP number
@@ -55,8 +55,8 @@
 
     .section .text, "ax"
     .balign 2048
-    .globl arm64_vectors
-arm64_vectors:
+    .globl arm_vectors
+arm_vectors:
     /* From the kernel on the stack pointer of user mode: the kernel never runs on it. */
     KERNEL_FAULT 0
     KERNEL_FAULT 1
@@ -87,11 +87,11 @@ trap_common:
     stp     x1, x2, [sp, #FRAME_PC]
 
     mov     x1, sp
-    bl      arm64_trap                    /* (entry, frame) */
+    bl      arm_trap                    /* (entry, frame) */
     cbz     x0, 1f
     tbnz    x0, #0, 2f                      /* FRAME_NO_LOCK */
     mov     sp, x0
-    bl      arm64_trap_complete
+    bl      arm_trap_complete
 
 /* Resume the frame sp points at. The stack pointer ends just above it: for a task's
  * frame that is the top of its kernel stack, where its next exception starts. */
@@ -101,6 +101,8 @@ resume_frame:
     msr     SPSR_EL1, x1
     ldp     x30, x0, [sp, #FRAME_X(30)]
     msr     SP_EL0, x0
+    msr     TPIDR_EL0, xzr                  /* a program may write it: the next task does
+                                             * not read what the last one left there */
     ldp     x0, x1, [sp, #FRAME_X(0)]
     FRAME_PAIRS ldp
     add     sp, sp, #FRAME_SIZE
@@ -113,7 +115,7 @@ resume_frame:
 1:  /* Nothing to run. */
     bl      arch_cpu_idle_stack_top
     mov     sp, x0
-    bl      arm64_trap_complete
+    bl      arm_trap_complete
 /* Wait for an interrupt, with interrupts on. One taken here leaves through a task's
  * frame or starts this loop afresh, unless it took no lock: then it comes back here. */
 idle_loop:

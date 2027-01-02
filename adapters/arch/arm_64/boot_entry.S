@@ -6,7 +6,7 @@
  *       started the kernel; 0 from the emulator's own loader of an ELF image, which
  *       leaves the tree at the start of RAM
  *
- * The kernel is linked to run in the upper half of the address space (layout.h) and
+ * The kernel is linked to run in the upper half of the address space (size_arch.h) and
  * loaded low, so until paging is on this code runs at addresses 0xFFFFFF8000000000 below
  * the ones it was linked for. It may name a symbol only relative to itself (adrp, adr),
  * which gives where the symbol is now. It makes two root tables: one that maps the
@@ -14,7 +14,7 @@
  * on, and one for the upper half with that gigabyte and the gigabyte of the devices. Then
  * it jumps to where it was linked, takes a stack, and calls kmain(). */
 #include "frame_layout.h"
-#include "layout.h"
+#include "size_arch.h"
 
 /* A level-1 entry that maps a gigabyte: a block, accessed, for the kernel alone. */
 #define BLOCK_VALID   0x1
@@ -33,7 +33,7 @@
 
 /* TCR_EL1 without the physical address size: both halves 39 bits wide (64 - 25), 4 KiB
  * pages, their tables in cached, inner-shareable memory. */
-#define SIZE_OFFSET   (64 - ARM64_ADDRESS_BITS)
+#define SIZE_OFFSET   (64 - ARM_ADDRESS_BITS)
 #define TRANSLATION   (SIZE_OFFSET | (1 << 8) | (1 << 10) | (3 << 12) | \
                        (SIZE_OFFSET << 16) | (1 << 24) | (1 << 26) | (3 << 28) | (2 << 30))
 
@@ -80,11 +80,11 @@ _start:
     br      x8
 upper:
     bl      lower_half_off
-    ldr     x1, =arm64_boot_stack_top
+    ldr     x1, =arm_boot_stack_top
     mov     sp, x1
-    ldr     x1, =arm64_vectors
+    ldr     x1, =arm_vectors
     msr     VBAR_EL1, x1
-    ldr     x1, =arm64_cpus
+    ldr     x1, =arm_cpus
     msr     TPIDR_EL1, x1               /* this CPU's own structure: the boot CPU's is the first */
     ldr     x0, =arm_boot_info
     str     x19, [x0]
@@ -94,18 +94,18 @@ upper:
 
 /* Where every other CPU starts, when the boot CPU asks the firmware to start it
  * (arch_smp_init()): as the boot CPU was entered, at EL1 with paging and interrupts off,
- * at the address this code is loaded at, with x0 = its struct arm64_cpu, a kernel
+ * at the address this code is loaded at, with x0 = its struct arm_cpu, a kernel
  * address it cannot use yet. It takes the same step up: the stub's lower table, which
  * still maps this gigabyte at its own addresses, and the kernel's own root of the upper
  * half. Then its idle stack, which its structure names. */
-    .globl arm64_secondary_entry
-arm64_secondary_entry:
+    .globl arm_secondary_entry
+arm_secondary_entry:
     mov     x19, x0
     msr     DAIFSet, #0xf
     adrp    x20, boot_lower
     add     x20, x20, :lo12:boot_lower
-    adrp    x21, arm64_kernel_upper
-    add     x21, x21, :lo12:arm64_kernel_upper
+    adrp    x21, arm_kernel_upper
+    add     x21, x21, :lo12:arm_kernel_upper
     bl      paging_on
     ldr     x8, =secondary_upper
     br      x8
@@ -113,10 +113,10 @@ secondary_upper:
     bl      lower_half_off
     ldr     x1, [x19, #CPU_IDLE_STACK]
     mov     sp, x1
-    ldr     x1, =arm64_vectors
+    ldr     x1, =arm_vectors
     msr     VBAR_EL1, x1
     msr     TPIDR_EL1, x19
-    bl      arm64_secondary_main
+    bl      arm_secondary_main
 3:  wfi
     b       3b
 
@@ -189,5 +189,5 @@ boot_upper:
     .section .boot_stack, "aw", %nobits
     .balign 16
     .space  16384
-    .globl arm64_boot_stack_top
-arm64_boot_stack_top:
+    .globl arm_boot_stack_top
+arm_boot_stack_top:

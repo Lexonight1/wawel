@@ -315,7 +315,7 @@ Page tables for tasks, all of RAM mapped, and the virtio disk.
   0x9600_0045 (a write, translation fault at the root, which the manual calls level 1).
   A read one byte past RAM's last gigabyte, at 0xFFFF_FF80_C000_0000: data abort,
   syndrome 0x9600_0005, the same fault on a read.
-* **What the lists of broken versions found.** `tests/broken_versions/arm64_mmu.py`,
+* **What the lists of broken versions found.** `tests/broken_versions/arm_mmu.py`,
   45 versions: 43 caught on the first run. The two missed took the range check out of
   the lookup and out of the unmap; the test had tried an address outside the half only
   where its low 39 bits name an unmapped page. RISC-V's page-table test has the same

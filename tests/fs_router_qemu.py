@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from qemu_board import IMAGE, PC, QEMU, boot_options, cpu_options
+from qemu_board import ARCH, IMAGE, PC, QEMU, boot_options, cpu_options
 
 
 def main():
@@ -49,6 +49,8 @@ def main():
                         help="fpu.elf and its copies each keep their own floating-point registers")
     parser.add_argument("--segment-test", action="store_true",
                         help="segment.elf calls the kernel with GS and its flags set against it")
+    parser.add_argument("--arm-state-test", action="store_true",
+                        help="arm_state.elf calls the kernel with an ARM CPU's state set against it")
     parser.add_argument("--large-test", action="store_true",
                         help="large.elf: a large image, a large stack and a large file, twice")
     parser.add_argument("--trace-test", action="store_true")
@@ -84,6 +86,8 @@ def main():
         "legacy_readonly", "invalid_disk", "segment_test") if getattr(args, option)]
     if pc_only and not PC:
         parser.error("for the PC only: " + ", ".join("--" + option.replace("_", "-") for option in pc_only))
+    if args.arm_state_test and not ARCH.startswith("arm_"):
+        parser.error("--arm-state-test is for the ARM machines")
     if args.ahci_irq and (not args.ahci or args.no_apic):
         parser.error("--ahci-irq requires --ahci and an APIC")
     if args.ahci_no_ncq and not args.ahci_irq:
@@ -498,6 +502,16 @@ def main():
                 start = run_program("segment.elf", b"[SEGMENT TEST] PASS")
                 print_tagged(start, b"[SEGMENT TEST]")
                 if b"[SEGMENT TEST] printed with the direction flag set\n" not in output[start:].replace(b"\r", b""):
+                    raise RuntimeError("what the program had printed did not arrive as it was")
+                for _ in range(args.cpus + 1):
+                    run_shell("ls", b"ExoFS Files [via fs_server IPC]")
+                return
+            if args.arm_state_test:
+                start = run_program("arm_state.elf", b"[STATE TEST] PASS")
+                print_tagged(start, b"[STATE TEST]")
+                # One line for each way the program has of making a call.
+                printed = b"[STATE TEST] printed with the CPU's state set against the kernel\n"
+                if output[start:].replace(b"\r", b"").count(printed) != (4 if ARCH == "arm_32" else 1):
                     raise RuntimeError("what the program had printed did not arrive as it was")
                 for _ in range(args.cpus + 1):
                     run_shell("ls", b"ExoFS Files [via fs_server IPC]")

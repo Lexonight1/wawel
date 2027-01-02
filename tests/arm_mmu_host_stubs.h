@@ -1,12 +1,14 @@
-/* Stands in for two headers of adapters/arch/arm_64 in the host test of the ARM page
+/* Stands in for two headers of the ARM machines in the host test of the ARM page
  * tables. ttbr.h: a variable for the register, and counters for the flushes.
  * memory_map_arch.h: frames are host memory, reached at their own addresses, where the
  * kernel reaches a frame in the upper half of its address space. */
 #ifndef _ARCH_ARM64_TTBR_H_
 #define _ARCH_ARM64_TTBR_H_
-#define _ARCH_ARM64_MEMORY_MAP_ARCH_H_
+#define _ARCH_ARM_32_TTBR_H_
+#define _ARCH_ARM_COMMON_MEMORY_MAP_ARCH_H_
 
 #include <stdint.h>
+#include "size_arch.h"
 
 #define ARCH_RAM_BASE   0x40000000ULL
 #define ARCH_RAM_LIMIT  0x80000000ULL

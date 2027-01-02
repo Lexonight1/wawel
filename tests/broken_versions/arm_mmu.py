@@ -1,10 +1,12 @@
-"""Broken versions of the 64-bit ARM page tables: what a mapping lets user mode and the
+"""Broken versions of the ARM page tables, which both sizes share: what a mapping lets user mode and the
 kernel do, which entries are blocks, pages and tables, what a space frees, and what the
 kernel's root of the upper half maps.
 
-Run it: python3 tests/broken_versions.py tests/broken_versions/arm64_mmu.py"""
-TARGET = "test-arm64-mmu"
-MMU = 'adapters/arch/arm_64/mmu.c'
+Run it: python3 tests/broken_versions.py tests/broken_versions/arm_mmu.py"""
+TARGET = "test-arm-mmu"
+MMU = 'adapters/arch/arm_common/mmu.c'
+SIZE_32 = 'adapters/arch/arm_32/include/size_arch.h'
+SIZE_64 = 'adapters/arch/arm_64/include/size_arch.h'
 BROKEN = [
     # What a page allows.
     (MMU, 'every page can be written',
@@ -14,10 +16,17 @@ BROKEN = [
     (MMU, 'a task may execute every page it can reach',
      '        if (!(map_flags & MMU_MAP_EXEC)) bits |= DESC_NO_USER_EXEC;\n', ''),
     (MMU, "a task may execute the kernel's page",
-     '        bits |= DESC_NO_USER_EXEC;\n        if (!(map_flags & MMU_MAP_EXEC)) bits |= DESC_NO_KERNEL_EXEC;',
-     '        if (!(map_flags & MMU_MAP_EXEC)) bits |= DESC_NO_KERNEL_EXEC;'),
+     'bits |= (map_flags & MMU_MAP_EXEC) ? ARM_KERNEL_CODE : DESC_NO_USER_EXEC | DESC_NO_KERNEL_EXEC;',
+     'if (!(map_flags & MMU_MAP_EXEC)) bits |= DESC_NO_KERNEL_EXEC;'),
+    (SIZE_32, 'the 32-bit kernel may not execute its own code',
+     '#define ARM_KERNEL_CODE 0ULL', '#define ARM_KERNEL_CODE (1ULL << 54)'),
+    (SIZE_64, "a task may execute the 64-bit kernel's code",
+     '#define ARM_KERNEL_CODE (1ULL << 54)', '#define ARM_KERNEL_CODE 0ULL'),
+    (SIZE_32, 'the 32-bit half reaches as far as all of the address space',
+     '#define ARM_ADDRESS_BITS  31', '#define ARM_ADDRESS_BITS  32'),
     (MMU, 'the kernel may execute every page of its own',
-     '        if (!(map_flags & MMU_MAP_EXEC)) bits |= DESC_NO_KERNEL_EXEC;\n', ''),
+     'bits |= (map_flags & MMU_MAP_EXEC) ? ARM_KERNEL_CODE : DESC_NO_USER_EXEC | DESC_NO_KERNEL_EXEC;',
+     'bits |= ARM_KERNEL_CODE;'),
     (MMU, "a device's registers are mapped as ordinary memory",
      '    if (!(map_flags & MMU_MAP_NOCACHE)) bits |= DESC_NORMAL | DESC_SHARED;',
      '    bits |= DESC_NORMAL | DESC_SHARED;'),
@@ -26,9 +35,9 @@ BROKEN = [
     (MMU, 'a mapping is born not accessed',
      '    uint64_t bits = DESC_VALID | DESC_ACCESSED;', '    uint64_t bits = DESC_VALID;'),
     (MMU, 'a page is written without the bit that makes it one',
-     '| leaf_bits(map_flags) | DESC_TABLE | DESC_NOT_GLOBAL;', '| leaf_bits(map_flags) | DESC_NOT_GLOBAL;'),
+     '| leaf_bits(map_flags) | DESC_TABLE | DESC_NOT_GLOBAL);', '| leaf_bits(map_flags) | DESC_NOT_GLOBAL);'),
     (MMU, "a task's page is the same in every address space",
-     '| leaf_bits(map_flags) | DESC_TABLE | DESC_NOT_GLOBAL;', '| leaf_bits(map_flags) | DESC_TABLE;'),
+     '| leaf_bits(map_flags) | DESC_TABLE | DESC_NOT_GLOBAL);', '| leaf_bits(map_flags) | DESC_TABLE);'),
     (MMU, 'a page that is mapped is mapped again',
      '    if (*entry & DESC_VALID) return false;\n', ''),
     # Which entry is what.
@@ -53,7 +62,7 @@ BROKEN = [
     (MMU, 'an address outside the half is looked up',
      '    if (virt_addr >= HALF_LIMIT) return 0;\n', ''),
     (MMU, 'the half ends a bit early',
-     '#define HALF_LIMIT (1ULL << 39)', '#define HALF_LIMIT (1ULL << 38)'),
+     '#define HALF_LIMIT (1ULL << ARM_ADDRESS_BITS)', '#define HALF_LIMIT (1ULL << (ARM_ADDRESS_BITS - 1))'),
     # Looking a page up.
     (MMU, 'the offset in the page is dropped',
      ' | (virt_addr & (page_size - 1)) : 0;', ' : 0;'),
@@ -69,11 +78,11 @@ BROKEN = [
     (MMU, 'a new page of the loaded space is not flushed',
      '    if (mmu_current_space() == root_phys) arch_flush_page(virt_addr);\n    return true;', '    return true;'),
     (MMU, 'a page taken from the loaded space is not flushed',
-     '    table[index_at(virt_addr, 0)] = 0;\n    if (mmu_current_space() == root_phys) arch_flush_page(virt_addr);',
-     '    table[index_at(virt_addr, 0)] = 0;'),
+     '    write_entry(&table[index_at(virt_addr, 0)], 0);\n    if (mmu_current_space() == root_phys) arch_flush_page(virt_addr);',
+     '    write_entry(&table[index_at(virt_addr, 0)], 0);'),
     (MMU, 'a change to another space is flushed here',
-     '    table[index_at(virt_addr, 0)] = 0;\n    if (mmu_current_space() == root_phys) arch_flush_page(virt_addr);',
-     '    table[index_at(virt_addr, 0)] = 0;\n    arch_flush_page(virt_addr);'),
+     '    write_entry(&table[index_at(virt_addr, 0)], 0);\n    if (mmu_current_space() == root_phys) arch_flush_page(virt_addr);',
+     '    write_entry(&table[index_at(virt_addr, 0)], 0);\n    arch_flush_page(virt_addr);'),
     (MMU, "the register's upper bits are taken for the root's address",
      '    return arch_read_ttbr0() & DESC_ADDRESS;', '    return arch_read_ttbr0();'),
     # A space's life.

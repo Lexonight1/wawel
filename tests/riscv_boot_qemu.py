@@ -52,8 +52,6 @@ from mkfs_exo import parse_layout, write_sparse
 from guest_screen import COLUMNS, ROWS, picture_rows
 
 ARCH = os.environ.get("ARCH", "riscv_64")
-if ARCH not in ("riscv_64", "riscv_32"):
-    sys.exit(f"ARCH={ARCH}: this suite is about riscv_64 and riscv_32")
 BITS = 32 if ARCH == "riscv_32" else 64
 PAGING = b"Sv32" if BITS == 32 else b"Sv39"
 # Where a -DEXO_KERNEL_FAULT_TEST build writes (size_arch.h).
@@ -737,6 +735,9 @@ def clock_agrees_with_the_host(volume):
 
 
 def main():
+    # Here and not above: the ARM suite takes make_disk() and volume_of() from this file.
+    if ARCH not in ("riscv_64", "riscv_32"):
+        sys.exit(f"ARCH={ARCH}: this suite is about riscv_64 and riscv_32")
     build()
     volume = volume_of(IMAGE)
     with tempfile.TemporaryDirectory(prefix="exo-riscv-") as directory:

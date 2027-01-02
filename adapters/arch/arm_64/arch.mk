@@ -1,5 +1,4 @@
-# The 64-bit ARM machine (QEMU's virt), for the root Makefile: the same variables as the
-# PC's (x86_64, x86_common). Its chips are in arm_common.
+# 64-bit ARM: what is this CPU's own; the rest is in arm_common.
 ARCH_DIRS = adapters/arch/arm_64 adapters/arch/arm_common adapters/arch/arch_common
 
 CC      = aarch64-linux-gnu-gcc
@@ -18,14 +17,6 @@ OBJCOPY = aarch64-linux-gnu-objcopy
 ARCH_CFLAGS = -march=armv8-a -mgeneral-regs-only -mstrict-align -mno-outline-atomics \
               -mstack-protector-guard=global
 
-ARCH_TASK_OBJS    = mmu context
-ARCH_MACHINE_OBJS = cpu pl011_console clock timer gic $(VIRT_BOOT_OBJS) \
-                    exception $(VIRT_OBJS) fpu
-ARCH_ASM_OBJS     = boot_entry trap_entry
-# The built-in user-mode drivers this machine boots with, from adapters/user/drivers.
-ARCH_DRIVER_OBJS  = init_task init_arm_virt pl011_driver $(VIRT_DRIVERS)
+ARCH_QEMU_CPU = max
 ARCH_LINKER_SCRIPT = adapters/arch/arm_64/linker.ld
-ARCH_QEMU    = qemu-system-aarch64
-ARCH_MACHINE = -machine virt -cpu max -m 256M
-
-include adapters/arch/arch_common/virt.mk
+include adapters/arch/arm_common/arch.mk

@@ -62,7 +62,9 @@ uint32_t machine_interrupt_line(const struct fdt *fdt, int node) {
 uint32_t arm_timer_line(void) {
     const struct fdt *fdt = machine_fdt();
     int parent = FDT_NONE;
+    /* One binding under two names: a 32-bit CPU's node has the second alone. */
     int node = fdt ? fdt_next_compatible(fdt, FDT_NONE, "arm,armv8-timer", &parent) : FDT_NONE;
+    if (fdt && node < 0) node = fdt_next_compatible(fdt, FDT_NONE, "arm,armv7-timer", &parent);
     /* Four timers in the binding's order: secure, non-secure, virtual, hypervisor. */
     return node < 0 ? 0 : tree_line(fdt, node, 2);
 }

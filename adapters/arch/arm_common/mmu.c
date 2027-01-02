@@ -4,16 +4,20 @@
 #include "pmm.h"
 #include "ttbr.h"
 
-/* Page tables of 4 KiB pages for 39 bits of address (the Arm Architecture Reference
- * Manual, "The VMSAv8-64 translation table format"): three levels of 512 entries. The
- * levels are counted here as in the RISC-V file, 2 for the root down to 0 (the manual
- * calls them 1, 2 and 3). An entry of the root or the middle level points at the next
+/* Page tables of 4 KiB pages, three levels of them, for both sizes of ARM: the 64-bit CPU's
+ * format (the Arm Architecture Reference Manual, "The VMSAv8-64 translation table format")
+ * and the 32-bit one's "Long-descriptor translation table format" have the same entries but
+ * for what one bit means (DESC_NO_USER_EXEC below). What differs besides is the root: 512
+ * entries for the 39 bits of address of a half in 64 bits; in 32, where a half is 2 GiB,
+ * two, in a frame of its own all the same. The levels are counted here as in the RISC-V
+ * file, 2 for the root down to 0 (the manual calls them 1, 2 and 3). An entry of the root or the middle level points at the next
  * table if its bit 1 is set and maps a block (a gigabyte, 2 MiB) if it is clear; at the
- * last level bit 1 must be set, and the entry maps a page.
+ * last level bit 1 must be set, and the entry maps a page. The registers are called by
+ * their 64-bit names here.
  *
  * There are two roots at any time. The upper half of the address space is the kernel's
  * (TTBR1_EL1): the devices and RAM, a gigabyte block each, made once by
- * arm64_kernel_root_init() and never changed. The lower half (TTBR0_EL1) is an
+ * arm_kernel_root_init() and never changed. The lower half (TTBR0_EL1) is an
  * address space in the sense of the port: a task's pages, 4 KiB each, and nothing of
  * the kernel's. The kernel's own space is a lower half with nothing in it. So a new
  * space starts empty, and destroying one frees every table under it: none is shared. */
@@ -27,12 +31,12 @@
 #define DESC_ACCESSED       (1ULL << 10)
 #define DESC_NOT_GLOBAL     (1ULL << 11)  /* belongs to one address space */
 #define DESC_NO_KERNEL_EXEC (1ULL << 53)
-#define DESC_NO_USER_EXEC   (1ULL << 54)
+#define DESC_NO_USER_EXEC   (1ULL << 54)  /* in 32 bits: nobody executes it, the kernel included */
 #define DESC_ADDRESS        0x0000FFFFFFFFF000ULL
 
 #define ENTRIES    512U
 #define GIGABYTE   0x40000000ULL
-#define HALF_LIMIT (1ULL << 39) /* each half: 39 bits of address */
+#define HALF_LIMIT (1ULL << ARM_ADDRESS_BITS) /* each half of the address space */
 
 static uint64_t entry_phys(uint64_t entry) {
     return entry & DESC_ADDRESS;
@@ -71,10 +75,15 @@ static uint64_t leaf_bits(uint64_t map_flags) {
         bits |= DESC_USER | DESC_NO_KERNEL_EXEC;
         if (!(map_flags & MMU_MAP_EXEC)) bits |= DESC_NO_USER_EXEC;
     } else {
-        bits |= DESC_NO_USER_EXEC;
-        if (!(map_flags & MMU_MAP_EXEC)) bits |= DESC_NO_KERNEL_EXEC;
+        bits |= (map_flags & MMU_MAP_EXEC) ? ARM_KERNEL_CODE : DESC_NO_USER_EXEC | DESC_NO_KERNEL_EXEC;
     }
     return bits;
+}
+
+/* An entry of a table that may be in use is written with one store: the CPU reads tables
+ * whenever it likes, and would take half an entry for a whole one. */
+static void write_entry(uint64_t *entry, uint64_t value) {
+    *(volatile uint64_t *)entry = value;
 }
 
 /* The table an entry points at, made first if `create`. 0 if there is none, if the
@@ -88,7 +97,7 @@ static uint64_t *next_table(uint64_t *table, unsigned index, unsigned level, boo
     if (!frame) return 0;
     uint64_t *next = table_at(frame);
     for (unsigned i = 0; i < ENTRIES; i++) next[i] = 0;
-    table[index] = frame | DESC_VALID | DESC_TABLE;
+    write_entry(&table[index], frame | DESC_VALID | DESC_TABLE);
     return next;
 }
 
@@ -108,7 +117,7 @@ static const uint64_t *find_leaf(uint64_t root_phys, uint64_t virt_addr, uint64_
     }
 }
 
-void arm64_kernel_root_init(uint64_t *root, uint64_t ram_end) {
+void arm_kernel_root_init(uint64_t *root, uint64_t ram_end) {
     for (unsigned i = 0; i < ENTRIES; i++) root[i] = 0;
     /* The machine's devices, below RAM: read and write, never execute. */
     root[0] = leaf_bits(MMU_MAP_READ | MMU_MAP_WRITE | MMU_MAP_NOCACHE);
@@ -118,8 +127,8 @@ void arm64_kernel_root_init(uint64_t *root, uint64_t ram_end) {
     for (uint64_t base = ARCH_RAM_BASE; base < ram_end; base += GIGABYTE)
         root[index_at(base, 2)] = base | leaf_bits(MMU_MAP_READ | MMU_MAP_WRITE | MMU_MAP_EXEC);
 }
-_Static_assert(ARCH_RAM_BASE % GIGABYTE == 0 && ARCH_RAM_LIMIT % GIGABYTE == 0,
-               "the RAM window is mapped in whole gigabytes");
+_Static_assert(ARCH_RAM_BASE % GIGABYTE == 0 && ARCH_RAM_LIMIT <= HALF_LIMIT,
+               "RAM is mapped in whole gigabytes, and the window lies within the upper half");
 
 uint64_t mmu_current_space(void) {
     return arch_read_ttbr0() & DESC_ADDRESS;
@@ -142,7 +151,7 @@ bool mmu_map_page(uint64_t root_phys, uint64_t virt_addr, uint64_t phys_addr, ui
     }
     uint64_t *entry = &table[index_at(virt_addr, 0)];
     if (*entry & DESC_VALID) return false;
-    *entry = (phys_addr & DESC_ADDRESS) | leaf_bits(map_flags) | DESC_TABLE | DESC_NOT_GLOBAL;
+    write_entry(entry, (phys_addr & DESC_ADDRESS) | leaf_bits(map_flags) | DESC_TABLE | DESC_NOT_GLOBAL);
     if (mmu_current_space() == root_phys) arch_flush_page(virt_addr);
     return true;
 }
@@ -154,7 +163,7 @@ void mmu_unmap_page(uint64_t root_phys, uint64_t virt_addr) {
         table = next_table(table, index_at(virt_addr, level), level, false);
         if (!table) return;
     }
-    table[index_at(virt_addr, 0)] = 0;
+    write_entry(&table[index_at(virt_addr, 0)], 0);
     if (mmu_current_space() == root_phys) arch_flush_page(virt_addr);
 }
 

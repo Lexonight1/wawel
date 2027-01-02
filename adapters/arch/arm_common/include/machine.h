@@ -9,8 +9,9 @@
  * word. Everything else the boot needs is read from the device tree when it is asked
  * for. To the rest of the kernel struct boot_info is an incomplete type. */
 struct boot_info {
-    uint64_t x0; /* the address of the device tree from a Linux-protocol boot loader; 0 from
-                  * the emulator's loader of an ELF image, which leaves it at the start of RAM */
+    uint64_t tree; /* the address of the device tree from a Linux-protocol boot loader (in x0,
+                    * or in r2 on a 32-bit CPU); 0 from the emulator's loader of an ELF
+                    * image, which leaves it at the start of RAM */
 };
 extern struct boot_info arm_boot_info;
 

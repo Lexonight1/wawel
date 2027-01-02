@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""The 64-bit ARM system on QEMU's virt machine, on one to eight CPUs, with a serial console.
+"""The ARM system on QEMU's virt machine, on one to eight CPUs, with a serial console.
 
-It builds the system (make ARCH=arm_64) and boots it: the kernel in the upper half of
+It builds the system (make ARCH=arm_64, or with ARCH=arm_32 in the environment the 32-bit
+one) and boots it: the kernel in the upper half of
 the address space, its console, random seed and memory map from the device tree, its
 boot disk found among the machine's virtio transports, traps and interrupts, the first
 task, and from there the shell with its filesystem services, typed at through the
-serial port. It boots on a CPU with PAN and on one without, with different amounts of
-memory, above EL1, where the kernel must refuse, and behind a Linux image header, where
-the device tree's address arrives in x0; with no disk, the wrong disk, two right ones,
+serial port. It boots on two models of CPU, in 64 bits one with PAN and one
+without, with different amounts of memory, above EL1, where the kernel must refuse, and as
+a Linux kernel is started, where the device tree's address arrives in a register; with no disk, the wrong disk, two right ones,
 more disks than the kernel keeps apart and a disk it cannot drive. On four CPUs it
 runs the shell session again, three tasks that never yield, which must each have a CPU,
 and the idle prompt, at which none may take an interrupt. Then four test builds: a disk
@@ -16,7 +17,7 @@ that is only ever polled (-DEXO_BLOCK_POLL_ONLY), a fault in the kernel on purpo
 the kernel clock timed against the host's (-DEXO_CLOCK_TEST). It leaves the normal ARM
 build in place and does not touch the other machines'. About 30 seconds.
 
-The keyboard and the display are covered by the PC's suites, run with ARCH=arm_64
+The keyboard and the display are covered by the PC's suites, run with the same ARCH
 (TESTING.md); this suite types through the serial port.
 """
 import os
@@ -24,6 +25,7 @@ import selectors
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -31,9 +33,13 @@ import time
 from riscv_boot_qemu import make_disk, volume_of
 
 QEMU = "qemu-system-aarch64"
-KERNEL = "build/arm_64/kernel.elf"
-KERNEL_FLAT = "build/arm_64/kernel.bin"
-IMAGE = "build/arm_64/os.img"
+ARCH = os.environ.get("ARCH", "arm_64")
+if ARCH not in ("arm_64", "arm_32"):
+    sys.exit(f"ARCH={ARCH}: this suite is about arm_64 and arm_32")
+BITS = 32 if ARCH == "arm_32" else 64
+KERNEL = f"build/{ARCH}/kernel.elf"
+KERNEL_FLAT = f"build/{ARCH}/kernel.bin"
+IMAGE = f"build/{ARCH}/os.img"
 # Console text that means something went wrong, whatever else was printed.
 ALARMS = (b"FAULT CONTAINMENT", b"KERNEL RING-0 EXCEPTION", b"not written yet",
           b"SECURITY PANIC", b"[BOOT] FATAL")
@@ -59,17 +65,26 @@ IDLE_SECONDS = 3.0
 IDLE_LIMIT = 0.05               # of one host CPU, for the whole guest at an idle prompt
 IDLE_INTERRUPTS = 2             # taken in those seconds; a tick left running takes 300
 INTERRUPT_TAKEN = "Taking exception 5 [IRQ]"  # the emulator's record of one (-d int)
-# "max" has every feature the emulator knows, PAN among them, and counts time at 1 GHz;
-# cortex-a72 is ARMv8.0, without PAN, and counts at 62.5 MHz, which is no whole number of
-# ticks a microsecond.
-WITH_PAN = ("max", b"[CPU] Kernel access to user pages: off outside the access window (PAN)",
-            b"[CLOCK] Counter cycles per microsecond: 0x00000000000003E8")
-WITHOUT_PAN = ("cortex-a72", b"[CPU] This CPU has no PAN",
-               b"[CLOCK] Counter cycles per microsecond: 0x000000000000003E")
+# The two models of CPU the boots are made on. Of the 64-bit ones "max" has every feature the
+# emulator knows, PAN among them, and counts time at 1 GHz; cortex-a72 is ARMv8.0, without
+# PAN, and counts at 62.5 MHz, which is no whole number of ticks a microsecond, as both
+# 32-bit ones do, which have no PAN either.
+NO_PAN = b"[CPU] This CPU has no PAN"
+AT_62_MHZ = b"[CLOCK] Counter cycles per microsecond: 0x000000000000003E"
+if BITS == 64:
+    USUAL = ("max", b"[CPU] Kernel access to user pages: off outside the access window (PAN)",
+             b"[CLOCK] Counter cycles per microsecond: 0x00000000000003E8")
+    OTHER = ("cortex-a72", NO_PAN, AT_62_MHZ)
+else:
+    USUAL = ("cortex-a15", NO_PAN, AT_62_MHZ)
+    OTHER = ("cortex-a7", NO_PAN, AT_62_MHZ)
+# What a write to the address EXO_KERNEL_FAULT_TEST_ADDR (size_arch.h) is reported as.
+KERNEL_FAULT = ((b"(Data abort in the kernel)", b"address=0xFFFFFFBF00000000") if BITS == 64 else
+                (b"(Data abort)", b"address=0x0000000010000000"))
 
 
 def build(flags=""):
-    subprocess.run(["make", "ARCH=arm_64", f"EXTRA_CFLAGS={flags}"], check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["make", f"ARCH={ARCH}", f"EXTRA_CFLAGS={flags}"], check=True, stdout=subprocess.DEVNULL)
 
 
 def found(count):
@@ -80,7 +95,7 @@ class Guest:
     """One boot of the system under QEMU: what it has printed so far, and its serial
     port's input."""
 
-    def __init__(self, bootargs=None, memory="256M", cpu="max", machine="virt", kernel=KERNEL,
+    def __init__(self, bootargs=None, memory="256M", cpu=USUAL[0], machine="virt", kernel=KERNEL,
                  disks=(), legacy_transport=False, alarms=ALARMS, cpus=1, trap_log=None):
         """`disks` are images, each behind a virtio transport of its own, which is the
         legacy one only if asked for. The machine attaches them from its last transport
@@ -174,7 +189,7 @@ def boot_reaches_the_shell(volume, memory, cpu_model, kernel=KERNEL, how="loaded
     """Every line of a boot, in order, to the prompt."""
     cpu, protection, clock_rate = cpu_model
     with Guest(f"boot_vol={volume}", memory, cpu, kernel=kernel, disks=[IMAGE], cpus=cpus) as guest:
-        for line in (b"=== Exokernel Booted ===", b"[CPU] 64-bit ARM, main ID register 0x",
+        for line in (b"=== Exokernel Booted ===", f"[CPU] {BITS}-bit ARM, main ID register 0x".encode(),
                      protection, PAGING, clock_rate, found(1), SELECTED, online(cpus),
                      BACKEND + IRQ_BACKEND, INPUT_SERIAL, NO_DISPLAY, b"[fs_router.elf] Router ready", PROMPT):
             guest.wait_for(line)
@@ -343,6 +358,15 @@ def refuses_above_el1(volume, machine, level):
     print(f"entered at {level} ({machine}): refuses, and prints nothing else")
 
 
+def branch_to_the_kernel():
+    """What lies in front of the flat 32-bit kernel in an image that QEMU takes for a Linux
+    one, which is any file it does not recognize: it puts it 64 KiB into RAM and enters its
+    first word with the device tree's address in r2. That word is a branch to the kernel,
+    which the rest brings to where it was linked to load, 2 MiB into RAM."""
+    distance = 0x200000 - 0x10000
+    return struct.pack("<I", 0xEA000000 | (distance - 8) // 4).ljust(distance, b"\0")
+
+
 def linux_image(path):
     """The flat kernel behind the 64-byte header of a Linux arm64 image (the kernel's
     Documentation/arch/arm64/booting.rst), which makes QEMU start it as a boot loader of
@@ -352,6 +376,10 @@ def linux_image(path):
     does not promise of other loaders."""
     with open(KERNEL_FLAT, "rb") as flat:
         kernel = flat.read()
+    if BITS == 32:
+        with open(path, "wb") as image:
+            image.write(branch_to_the_kernel() + kernel)
+        return
     header = struct.pack("<IIQQQQQQII",
                          0x14000010,                  # code0: b +64, over this header
                          0,                           # code1
@@ -368,8 +396,7 @@ def linux_image(path):
 def kernel_fault_is_reported(volume, cpus):
     """The first syscall of the first task writes to an unmapped kernel address."""
     with Guest(f"boot_vol={volume}", disks=[IMAGE], alarms=(), cpus=cpus) as guest:
-        for text in (b"*** KERNEL RING-0 EXCEPTION ***", b"(Data abort in the kernel)",
-                     b"address=0xFFFFFFBF00000000"):
+        for text in (b"*** KERNEL RING-0 EXCEPTION ***", *KERNEL_FAULT):
             guest.wait_for(text)
         # Every other CPU stops too: nothing more is printed, and no shell comes up.
         guest.stops_with(b"System halted.")
@@ -390,18 +417,19 @@ def clock_agrees_with_the_host(volume, cpu):
 def main():
     build()
     volume = volume_of(IMAGE)
-    with tempfile.TemporaryDirectory(prefix="exo-arm64-") as directory:
+    with tempfile.TemporaryDirectory(prefix=f"exo-{ARCH}-") as directory:
         # 2G is more than the gigabyte of RAM the kernel manages.
         for memory in ("256M", "64M", "2G"):
-            boot_reaches_the_shell(volume, memory, WITH_PAN)
-        boot_reaches_the_shell(volume, "256M", WITHOUT_PAN)
+            boot_reaches_the_shell(volume, memory, USUAL)
+        boot_reaches_the_shell(volume, "256M", OTHER)
         image = os.path.join(directory, "Image")
         linux_image(image)
-        # The tree is then not at the start of RAM: a kernel that ignored x0 would find none.
-        boot_reaches_the_shell(volume, "256M", WITH_PAN, image, "behind a Linux image header")
+        # The tree is then not at the start of RAM: a kernel that ignored the register would
+        # find none.
+        boot_reaches_the_shell(volume, "256M", USUAL, image, "as a Linux image")
         for cpus in (2, 4, 8):
-            boot_reaches_the_shell(volume, "256M", WITH_PAN, cpus=cpus)
-        boot_reaches_the_shell(volume, "256M", WITHOUT_PAN, cpus=4)
+            boot_reaches_the_shell(volume, "256M", USUAL, cpus=cpus)
+        boot_reaches_the_shell(volume, "256M", OTHER, cpus=4)
         for cpus in CPU_COUNTS:
             shell_session(volume, cpus)
             idle_at_the_prompt(directory, volume, cpus)
@@ -411,7 +439,8 @@ def main():
     boot_volume_argument(f"quiet boot_vol={volume.upper()} debug", SELECTED)
     boot_volume_argument(None, UNNAMED)
     refuses_above_el1(volume, "virt,virtualization=on", "EL2")
-    refuses_above_el1(volume, "virt,secure=on", "EL3")
+    if BITS == 64:  # a 32-bit CPU is in supervisor mode there too, and cannot tell
+        refuses_above_el1(volume, "virt,secure=on", "EL3")
     try:
         build("-DEXO_BLOCK_POLL_ONLY")
         for cpus in CPU_COUNTS:
@@ -422,11 +451,11 @@ def main():
         build("-DEXO_MAILBOX_TEST")
         cpus_exchange_messages(volume_of(IMAGE))
         build("-DEXO_CLOCK_TEST")
-        for cpu, _, _ in (WITH_PAN, WITHOUT_PAN):
+        for cpu, _, _ in (USUAL, OTHER):
             clock_agrees_with_the_host(volume_of(IMAGE), cpu)
     finally:
         build()
-    print("ARM system tests passed")
+    print(f"ARM system tests passed ({ARCH})")
 
 
 if __name__ == "__main__":

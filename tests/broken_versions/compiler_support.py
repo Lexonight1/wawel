@@ -4,6 +4,11 @@ Run it: python3 tests/broken_versions.py tests/broken_versions/compiler_support.
 TARGET = "test-compiler-support"
 C = 'adapters/arch/arch_common/compiler_support_32.c'
 BROKEN = [
+    ('adapters/arch/arm_32/include/aeabi.h', "ARM's division answers with the remainder first",
+     '(uint32_t)quotient, (uint32_t)(quotient >> 32),\n                            (uint32_t)rest, (uint32_t)(rest >> 32)',
+     '(uint32_t)rest, (uint32_t)(rest >> 32),\n                            (uint32_t)quotient, (uint32_t)(quotient >> 32)'),
+    ('adapters/arch/arm_32/include/aeabi.h', "ARM's division loses the remainder's high half",
+     '(uint32_t)(rest >> 32)}', '0}'),
     (C, 'a left shift loses what crosses the halves',
      'high << count | low >> (32 - count), low << count', 'high << count, low << count'),
     (C, 'a left shift by 32 or more is one short',
